@@ -23,9 +23,11 @@ jobs:
         uses: ./.github/actions/build-ffmpeg-decoder
 
       - name: Decode keystore
+        if: ${{ secrets.KEYSTORE != '' }}
         run: echo "${{ secrets.KEYSTORE }}" | base64 -d > "$RUNNER_TEMP/keystore.jks"
 
       - name: Assemble signed release APKs
+        if: ${{ secrets.KEYSTORE != '' }}
         env:
           KEYSTORE_FILE: ${{ runner.temp }}/keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -33,10 +35,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder
 
+      - name: Assemble debug APK (no signing secrets)
+        if: ${{ secrets.KEYSTORE == '' }}
+        run: ./gradlew :android:assembleDebug -PwithFfmpegDecoder
+
       - uses: actions/upload-artifact@v7
         with:
           name: android-release
-          path: android/build/outputs/apk/release/*.apk
+          path: |
+            android/build/outputs/apk/release/*.apk
+            android/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
   windows:
@@ -154,7 +162,7 @@ jobs:
 
   publish:
     name: Publish release
-    if: startsWith(github.ref, 'refs/tags/') && always() && needs.android.result == 'success' && needs.windows.result == 'success'
+    if: (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && always() && needs.android.result == 'success' && needs.windows.result == 'success'
     needs: [android, windows, linux, appimage, macos]
     runs-on: ubuntu-latest
     permissions:
@@ -185,7 +193,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
-          draft: true
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          draft: false
           files: |
             artifacts/*.apk
             artifacts/*.msi
