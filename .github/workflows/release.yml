@@ -204,6 +204,7 @@ jobs:
           draft: false
           files: |
             artifacts/*.apk
+            artifacts/**/*.apk
             artifacts/*.msi
             artifacts/*.deb
             artifacts/*.AppImage
