@@ -14,17 +14,17 @@
   const duration = (ms) => (reducedMotion.matches ? Math.min(ms, 150) : ms);
 
   const PLATFORMS = {
-    android: { label: "Android", pick: /-arm64-v8a-release\.apk$/i, family: /\.apk$/i },
+    android: { label: "Android", pick: /-arm64-v8a-(release|debug)\.apk$/i, family: /\.apk$/i },
     windows: { label: "Windows", pick: /\.msi$/i, family: /\.msi$/i },
     linux: { label: "Linux", pick: /-x86_64\.AppImage$/i, fallback: /_amd64\.deb$/i, family: /\.(AppImage|deb)$/i },
     macos: { label: "macOS", pick: /\.dmg$/i, family: /\.dmg$/i },
   };
 
   const ANDROID_VARIANTS = [
-    { abi: "armeabi-v7a", match: /-armeabi-v7a-release\.apk$/i, hint: "Older 32-bit devices" },
-    { abi: "x86_64", match: /-x86_64-release\.apk$/i, hint: "64-bit emulators and x86 Chromebooks" },
-    { abi: "x86", match: /-x86-release\.apk$/i, hint: "32-bit x86, rare outside older emulators" },
-    { abi: "universal", match: /-universal-release\.apk$/i, hint: "Every architecture in one larger file" },
+    { abi: "armeabi-v7a", match: /-armeabi-v7a-(release|debug)\.apk$/i, hint: "Older 32-bit devices" },
+    { abi: "x86_64", match: /-x86_64-(release|debug)\.apk$/i, hint: "64-bit emulators and x86 Chromebooks" },
+    { abi: "x86", match: /-x86-(release|debug)\.apk$/i, hint: "32-bit x86, rare outside older emulators" },
+    { abi: "universal", match: /-universal-(release|debug)\.apk$/i, hint: "Every architecture in one larger file" },
   ];
 
   const numberFormat = new Intl.NumberFormat();
