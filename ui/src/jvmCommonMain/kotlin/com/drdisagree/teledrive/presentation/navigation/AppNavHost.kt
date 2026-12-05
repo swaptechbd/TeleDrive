@@ -82,6 +82,11 @@ fun AppNavHost(
                         navController.navigateOnce(
                             Route.SettingsSection(SettingsSectionType.BACKUP.name)
                         )
+                    },
+                    onOpenSecuritySettings = {
+                        navController.navigateOnce(
+                            Route.SettingsSection(SettingsSectionType.SECURITY.name)
+                        )
                     }
                 )
             }
@@ -131,12 +136,14 @@ fun AppNavHost(
             }
         }
         composable<Route.GalleryAlbum> {
-            GalleryScreen(
-                onOpenFile = { id, sequence ->
-                    navController.navigateOnce(sequence.routeFor(id))
-                },
-                onBack = { navController.popBackStackOnce() }
-            )
+            UnderBottomBar {
+                GalleryScreen(
+                    onOpenFile = { id, sequence ->
+                        navController.navigateOnce(sequence.routeFor(id))
+                    },
+                    onBack = { navController.popBackStackOnce() }
+                )
+            }
         }
         composable<Route.Preview>(
             enterTransition = { NavigationTransitions.previewEnter() },

@@ -7,6 +7,8 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.GalleryDay
+import com.drdisagree.teledrive.domain.model.GalleryEntry
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -16,6 +18,10 @@ import kotlinx.coroutines.flow.Flow
 interface FileRepository {
 
     fun pagedFiles(spec: FileQuerySpec): Flow<PagingData<DriveFile>>
+
+    fun pagedGallery(spec: FileQuerySpec): Flow<PagingData<GalleryEntry>>
+
+    fun galleryDays(spec: FileQuerySpec): Flow<List<GalleryDay>>
 
     fun observeFiles(spec: FileQuerySpec): Flow<List<DriveFile>>
 
@@ -68,6 +74,8 @@ interface FileRepository {
     suspend fun createFolder(parentId: String?, name: String): AppResult<DriveFolder>
 
     suspend fun folderNamesIn(parentId: String?): List<String>
+
+    suspend fun fileIdsNamed(folderId: String?, name: String): List<String>
 
     suspend fun renameFile(id: String, newName: String): AppResult<Unit>
 
@@ -133,7 +141,7 @@ interface FileRepository {
 
     suspend fun resolveImportFolder(relativePath: String, parentId: String?): String?
 
-    suspend fun reviveTrashedCopy(localPath: String, folderId: String?): DriveFile?
+    suspend fun reviveTrashedCopy(localPath: String, folderId: suspend () -> String?): DriveFile?
 
     /** Removes only the local copy; remote copy must be verified first. */
     suspend fun deleteLocalCopy(ids: List<String>): AppResult<LocalCleanup>
@@ -141,4 +149,6 @@ interface FileRepository {
     fun observeReclaimableBytes(): Flow<Long>
 
     suspend fun freeUpSpace(): AppResult<LocalCleanup>
+
+    fun needsLocalCopyConsent(): Boolean
 }

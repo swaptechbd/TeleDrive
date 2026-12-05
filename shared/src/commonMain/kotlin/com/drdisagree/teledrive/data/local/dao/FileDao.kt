@@ -11,6 +11,8 @@ import androidx.room.Update
 import com.drdisagree.teledrive.data.local.entity.AlbumSummary
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
+import com.drdisagree.teledrive.data.local.entity.GalleryDayRow
+import com.drdisagree.teledrive.data.local.entity.GalleryRowEntity
 import com.drdisagree.teledrive.data.local.entity.HomeAggregates
 import com.drdisagree.teledrive.data.local.entity.LocalCopyRef
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -98,6 +100,12 @@ interface FileDao {
 
     @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
     fun pagingSource(query: RoomRawQuery): PagingSource<Int, FileEntity>
+
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    fun galleryPagingSource(query: RoomRawQuery): PagingSource<Int, GalleryRowEntity>
+
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    fun observeGalleryDays(query: RoomRawQuery): Flow<List<GalleryDayRow>>
 
     @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
     fun observeList(query: RoomRawQuery): Flow<List<FileEntity>>
@@ -320,6 +328,7 @@ interface FileDao {
         """UPDATE files SET chatId = :chatId, messageId = :messageId,
            remoteFileId = :remoteFileId, remoteUniqueId = :remoteUniqueId,
            iconFileId = COALESCE(:iconFileId, iconFileId),
+           isEncrypted = :encrypted,
            backupState = :state WHERE id = :id"""
     )
     suspend fun setRemoteMapping(
@@ -329,6 +338,7 @@ interface FileDao {
         remoteFileId: String?,
         remoteUniqueId: String?,
         state: BackupState,
+        encrypted: Boolean,
         iconFileId: String? = null
     )
 
@@ -345,6 +355,9 @@ interface FileDao {
 
     @Query("UPDATE files SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)
+
+    @Query("UPDATE files SET localPath = NULL WHERE id IN (:ids)")
+    suspend fun clearLocalPaths(ids: List<String>)
 
     @Query(
         """UPDATE files SET trashedAt = :trashedAt, preTrashFolderId = folderId, folderId = NULL
@@ -522,6 +535,13 @@ interface FileDao {
 
     @Query("SELECT name FROM files WHERE folderId IS :folderId AND trashedAt IS NULL")
     suspend fun namesInFolder(folderId: String?): List<String>
+
+    @Query(
+        """SELECT id FROM files
+           WHERE folderId IS :folderId AND trashedAt IS NULL AND chatId IS :chatId
+             AND name = :name COLLATE NOCASE"""
+    )
+    suspend fun idsNamedInFolder(folderId: String?, name: String, chatId: Long?): List<String>
 
     @Query(
         """SELECT name FROM files

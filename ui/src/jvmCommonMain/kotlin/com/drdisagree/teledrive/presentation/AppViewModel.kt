@@ -2,8 +2,13 @@ package com.drdisagree.teledrive.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.security.AppLockManager
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
+import com.drdisagree.teledrive.core.transfer.DamagedUploads
+import com.drdisagree.teledrive.core.update.AppRelease
+import com.drdisagree.teledrive.core.update.UpdateChecker
+import com.drdisagree.teledrive.data.repository.LocalDataWiper
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.LayoutDensity
 import com.drdisagree.teledrive.domain.repository.BackupRepository
@@ -12,10 +17,13 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TelegramAuthRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -25,13 +33,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import com.drdisagree.teledrive.core.update.AppRelease
-import com.drdisagree.teledrive.core.update.UpdateChecker
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import com.drdisagree.teledrive.core.common.AppResult
-import com.drdisagree.teledrive.data.repository.LocalDataWiper
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 class AppViewModel(
@@ -42,11 +43,17 @@ class AppViewModel(
     private val channelRepository: ChannelRepository,
     private val appLockManager: AppLockManager,
     private val localDataWiper: LocalDataWiper,
-    private val updateChecker: UpdateChecker
+    private val updateChecker: UpdateChecker,
+    private val damagedUploads: DamagedUploads
 ) : ViewModel() {
+
+    val damagedUploadNames: StateFlow<List<String>> = damagedUploads.pending
 
     private val _sessionBroken = MutableStateFlow(false)
     val sessionBroken: StateFlow<Boolean> = _sessionBroken.asStateFlow()
+
+    private val _sessionRevoked = MutableStateFlow(false)
+    val sessionRevoked: StateFlow<Boolean> = _sessionRevoked.asStateFlow()
 
     private val _driveMissing = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val driveMissing = _driveMissing.asSharedFlow()
@@ -81,6 +88,15 @@ class AppViewModel(
             if (started is AppResult.Failure) _sessionBroken.value = true
         }
         checkForUpdate()
+        telegramAuthRepository.sessionRevoked
+            .onEach { if (uiState.value.onboardingComplete) _sessionRevoked.value = true }
+            .launchIn(viewModelScope)
+        combine(telegramAuthRepository.authState, uiState) { auth, ui ->
+            !ui.loading && ui.onboardingComplete && auth == TelegramAuthState.WaitingForPhoneNumber
+        }
+            .filter { it }
+            .onEach { _sessionRevoked.value = true }
+            .launchIn(viewModelScope)
         combine(
             telegramAuthRepository.authState.map { it == TelegramAuthState.Ready },
             uiState.map { it.onboardingComplete }
@@ -111,7 +127,7 @@ class AppViewModel(
     /** Folders live with the active drive, so the check has to ask the channel. */
     private suspend fun catchUpBackup() {
         val chatId = settingsRepository.preferences.first().storageChatId ?: return
-        if (channelRepository.backupFolders(chatId).isEmpty()) return
+        if (channelRepository.activeBackupFolders(chatId).isEmpty()) return
         backupRepository.startBackup(BackupTrigger.SCHEDULED)
     }
 
@@ -171,12 +187,15 @@ class AppViewModel(
                 }
             }
             _sessionBroken.value = false
+            _sessionRevoked.value = false
         }
     }
 
     fun dismissUpdate() {
         _pendingUpdate.value = null
     }
+
+    fun dismissDamagedUploads() = damagedUploads.dismiss()
 
     fun unlock() = appLockManager.unlock()
 

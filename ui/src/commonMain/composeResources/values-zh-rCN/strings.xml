@@ -33,6 +33,15 @@
     <plurals name="rebuild_locked_files">
         <item quantity="other">跳过 %1$d 个加密文件。恢复密钥备份后即可为其建立索引。</item>
     </plurals>
+    <plurals name="home_encrypted_message">
+        <item quantity="other">此存储空间中有 %1$d 个加密文件。恢复加密密钥后即可查看。</item>
+    </plurals>
+    <plurals name="channels_encrypted_files">
+        <item quantity="other">%1$d 个加密文件</item>
+    </plurals>
+    <string name="home_encrypted_title">发现加密文件</string>
+    <string name="home_encrypted_open_settings">打开设置</string>
+    <string name="home_encrypted_later">稍后</string>
     <plurals name="home_saving_changes_left">
         <item quantity="other">还剩 %1$d 个文件</item>
     </plurals>
@@ -53,6 +62,7 @@
     <string name="nav_settings">设置</string>
 
     <!-- Shared labels and dialogs -->
+    <string name="common_loading">正在加载</string>
     <string name="common_actions">更多操作</string>
     <string name="common_add">添加</string>
     <string name="common_add_favorites">添加到收藏</string>
@@ -127,6 +137,8 @@
     <string name="session_broken_action">重新登录</string>
     <string name="session_broken_message">此设备已无法读取保存的 Telegram 会话。通常在把备份恢复到其他设备或更改了屏幕锁之后会出现这种情况。你的文件在频道中是安全的，重新登录即可访问。</string>
     <string name="session_broken_title">会话无法读取</string>
+    <string name="session_revoked_message">Telegram 已结束此会话，例如在其他 Telegram 应用的“设备”中结束。你的文件仍安全保存在频道中。重新登录即可访问。</string>
+    <string name="session_revoked_title">已退出 Telegram</string>
 
     <!-- Onboarding flow -->
     <string name="onboarding_action_continue">继续</string>
@@ -306,6 +318,14 @@
     <string name="files_folders_exist_message">合并会把新文件加入现有文件夹。保留两者会另外上传名称带编号的文件夹。</string>
     <string name="files_folder_merge">合并</string>
     <string name="files_folder_keep_both">保留两者</string>
+    <string name="files_files_exist_title">这些文件已存在</string>
+    <string name="files_file_exists_message">替换会把现有文件移到回收站。保留两者会上传名称带编号的新文件。</string>
+    <string name="files_files_exist_message">替换会把现有文件移到回收站。保留两者会上传名称带编号的新文件。</string>
+    <string name="files_file_replace">替换</string>
+    <string name="files_file_keep_both">保留两者</string>
+    <string name="upload_damaged_title">上传已损坏</string>
+    <string name="upload_damaged_message_one">“%1$s”未正确上传，已删除损坏的副本。此设备上的文件已保留。请在“传输”中重试。</string>
+    <string name="upload_damaged_message_many">这些文件未正确上传，已删除损坏的副本。此设备上的文件已保留。请在“传输”中重试。</string>
     <string name="files_import_preparing">正在准备上传文件…</string>
     <string name="files_import_restored">已从回收站恢复 %1$d 个</string>
     <string name="files_import_uploading">正在上传 %1$d 个</string>
@@ -332,6 +352,7 @@
     <string name="files_sort_backup_status">备份状态</string>
     <string name="files_sort_date_added">添加日期</string>
     <string name="files_sort_date_modified">修改日期</string>
+    <string name="files_sort_date_taken">拍摄日期</string>
     <string name="files_sort_descending">降序</string>
     <string name="files_sort_name">名称</string>
     <string name="files_sort_size">大小</string>
@@ -462,6 +483,9 @@
     <string name="player_volume">音量</string>
     <string name="player_track_unsupported">此设备不支持</string>
     <string name="player_codec_unsupported">此设备无法解码该视频，请下载后用其他应用播放。</string>
+    <string name="preview_play_in_another_app">在其他应用中播放</string>
+    <string name="preview_no_player_app">此设备上没有可播放此文件的应用</string>
+    <string name="preview_stream_failed">无法开始串流</string>
     <string name="player_exit_full_screen">退出全屏</string>
     <string name="player_fewer_controls">收起控制栏</string>
     <string name="player_full_screen">全屏</string>
@@ -524,6 +548,7 @@
     <!-- Transfers -->
     <string name="transfer_stage_joining">正在合并分片</string>
     <string name="transfer_stage_sealing">正在加密分片</string>
+    <string name="transfer_stage_verifying">正在校验文件</string>
     <string name="transfer_type_backup">备份</string>
     <string name="transfer_type_download">下载</string>
     <string name="transfer_type_restore">恢复</string>
@@ -639,6 +664,7 @@
     <string name="settings_free_up_none">没有已备份的文件占用本机空间</string>
     <string name="settings_clear_thumbnails_action">清除缩略图</string>
     <string name="settings_clear_thumbnails_title">清除缩略图？</string>
+    <string name="settings_free_up_space_started">正在后台释放空间</string>
     <string name="settings_free_up_space_title">释放 %1$s？</string>
     <string name="settings_delete_after_upload">备份后删除本地副本</string>
     <string name="settings_delete_after_upload_summary">文件存入频道且哈希仍匹配后，将从本设备移除。离线可用的文件不会被移除。</string>
@@ -650,6 +676,7 @@
     <string name="settings_auto_lock">自动锁定时间</string>
     <string name="settings_back_encryption_key">备份加密密钥</string>
     <string name="settings_block_screenshots">禁止截屏</string>
+    <string name="settings_block_screenshots_app_lock">开启应用锁时始终启用</string>
     <string name="settings_change_passphrase">更改恢复口令</string>
     <string name="settings_confirm_removing_lock">关闭应用锁前请先验证身份</string>
     <string name="settings_encrypt_thumbnails">加密缩略图</string>
@@ -702,6 +729,9 @@
     <string name="language_russian">Русский</string>
     <string name="language_portuguese_br">Português (Brasil)</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_spanish">Español</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+    <string name="language_italian">Italiano</string>
     <string name="settings_tighter_list_rows_without">更紧凑的列表行，不显示大小和日期</string>
     <string name="settings_use_wallpaper_colors_available">可用时使用壁纸颜色</string>
     <string name="theme_dark">深色</string>
@@ -945,5 +975,17 @@
         <item>Русский</item>
         <item>Português (Brasil)</item>
         <item>简体中文</item>
+        <item>Español</item>
+        <item>Bahasa Indonesia</item>
+        <item>Italiano</item>
     </string-array>
+    <string name="settings_back_new_files_instantly">立即备份新文件</string>
+    <string name="settings_uploads_new_files_soon">新文件或改动的文件出现后立即上传</string>
+    <string name="settings_start_with_computer">开机时启动</string>
+    <string name="settings_start_with_computer_summary">在托盘中启动，备份持续运行</string>
+    <string name="channels_change_picture">更换图片</string>
+    <string name="channels_choose_from_device">从设备中选择</string>
+    <string name="channels_remove_picture">移除图片</string>
+    <string name="channels_updating_picture">正在更新图片…</string>
+    <string name="error_image_unreadable">无法读取该图片</string>
 </resources>

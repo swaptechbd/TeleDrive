@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 interface TelegramClient {
 
     val authState: StateFlow<TelegramAuthState>
+
+    val sessionRevoked: Flow<Unit>
     val connectionState: StateFlow<TelegramConnectionState>
 
     /** Safe to call repeatedly. */
@@ -43,6 +45,8 @@ interface TelegramClient {
      * unreachable.
      */
     suspend fun fetchChannelPhoto(chatId: Long): String?
+
+    suspend fun setChannelPhoto(chatId: Long, path: String?): String?
 
     suspend fun countries(): List<Country>
 
@@ -119,6 +123,8 @@ interface TelegramClient {
     suspend fun cancelFileDownload(fileId: Int)
 
     suspend fun clearDownloadedFiles()
+
+    suspend fun deleteLocalCopy(remoteFileId: String)
 
     fun fileUpdates(fileId: Int): Flow<TelegramFileInfo>
 

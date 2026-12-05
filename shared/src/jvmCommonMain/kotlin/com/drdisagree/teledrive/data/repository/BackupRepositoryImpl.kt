@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.dispatchers.DispatcherProvider
 import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.files.DriveFolderMapper
 import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.MediaMetadataExtractor
@@ -77,7 +78,7 @@ class BackupRepositoryImpl(
         val prefs = settingsRepository.preferences.first()
         val activeChatId = prefs.storageChatId
         val folders = if (activeChatId != null) {
-            channelRepository.backupFolders(activeChatId)
+            channelRepository.activeBackupFolders(activeChatId)
         } else {
             emptySet()
         }
@@ -204,10 +205,9 @@ class BackupRepositoryImpl(
 
     /** A file trashed in the app but still on disk is restored instead of uploaded again. */
     private suspend fun reviveTrashedUpload(candidate: File, chatId: Long?): Boolean {
-        val revived = fileRepository.reviveTrashedCopy(
-            localPath = candidate.absolutePath,
-            folderId = backupFolderIdFor(candidate, chatId)
-        ) ?: return false
+        val revived = fileRepository.reviveTrashedCopy(candidate.absolutePath) {
+            backupFolderIdFor(candidate, chatId)
+        } ?: return false
         if (!revived.hasRemoteCopy) return false
         recordBackedUp(candidate, revived.id, revived.contentHash, chatId)
         SafeLog.d(TAG, "Restored a trashed file instead of uploading a copy")
@@ -264,20 +264,11 @@ class BackupRepositoryImpl(
         }
     }
 
-    private fun relativeToStorageRoot(absolutePath: String): String {
-        val normalized = absolutePath.trimEnd('/')
-        val primary = storagePaths.externalStorageRoot?.absolutePath?.trimEnd('/')
-        if (primary != null) {
-            if (normalized == primary) return ""
-            if (normalized.startsWith("$primary/")) return normalized.removePrefix("$primary/")
-        }
-        if (normalized.startsWith(VOLUME_MOUNT_ROOT)) {
-            val rest = normalized.removePrefix(VOLUME_MOUNT_ROOT)
-            val separator = rest.indexOf('/')
-            return if (separator >= 0) rest.substring(separator + 1) else ""
-        }
-        return normalized.trimStart('/')
-    }
+    private fun relativeToStorageRoot(absolutePath: String): String =
+        DriveFolderMapper.relativeFolder(
+            absolutePath,
+            storagePaths.externalStorageRoot?.absolutePath
+        )
 
     /**
      * Refreshes size, timestamp and hash first, or the backup record is stale and every later scan
@@ -288,7 +279,9 @@ class BackupRepositoryImpl(
         folderId: String?,
         chatId: Long?
     ): String {
-        fileDao.byLocalPath(source.absolutePath, chatId)?.let { existing ->
+        val linked = fileDao.byLocalPath(source.absolutePath, chatId)
+        if (linked?.messageId != null) fileDao.setLocalPath(linked.id, null)
+        linked?.takeIf { it.messageId == null }?.let { existing ->
             val changed = existing.sizeBytes != source.length() ||
                     existing.modifiedAt != source.lastModified()
             if (changed) {
@@ -317,7 +310,7 @@ class BackupRepositoryImpl(
             id = UUID.randomUUID().toString(),
             chatId = chatId,
             folderId = folderId,
-            name = source.name,
+            name = fileDao.freeNameIn(folderId, source.name),
             sizeBytes = source.length(),
             mimeType = mime,
             category = FileCategory.fromMimeType(mime),
@@ -330,7 +323,7 @@ class BackupRepositoryImpl(
             width = media.width,
             height = media.height,
             durationMs = media.durationMs,
-            createdAt = source.lastModified().takeIf { it > 0 } ?: now,
+            createdAt = media.capturedAt ?: source.lastModified().takeIf { it > 0 } ?: now,
             modifiedAt = source.lastModified().takeIf { it > 0 } ?: now,
             addedAt = now
         )
@@ -367,7 +360,7 @@ class BackupRepositoryImpl(
     override suspend fun syncActiveSessionWithSelection() {
         val session = backupDao.activeSession() ?: return
         val folders = settingsRepository.preferences.first().storageChatId
-            ?.let { channelRepository.backupFolders(it) }
+            ?.let { channelRepository.activeBackupFolders(it) }
             .orEmpty()
         var dropped = 0
         for (transfer in transferDao.bySession(session.id)) {
@@ -389,10 +382,8 @@ class BackupRepositoryImpl(
         transfer.fileId?.let { fileDao.setBackupStateIfLocalOnly(it, BackupState.NONE) }
     }
 
-    private fun isInsideFolder(path: String, folder: String): Boolean {
-        val root = folder.trimEnd('/')
-        return path == root || path.startsWith("$root/")
-    }
+    private fun isInsideFolder(path: String, folder: String): Boolean =
+        DriveFolderMapper.isInside(path, folder)
 
     override suspend fun refreshActiveSession() {
         backupDao.activeSession()?.let { backupSessionTracker.refresh(it.id) }
@@ -420,6 +411,5 @@ class BackupRepositoryImpl(
     companion object {
         private const val TAG = "BackupRepository"
         private const val ENQUEUE_BATCH = 500
-        private const val VOLUME_MOUNT_ROOT = "/storage/"
     }
 }

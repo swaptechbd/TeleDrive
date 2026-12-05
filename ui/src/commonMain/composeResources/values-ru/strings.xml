@@ -57,6 +57,21 @@
         <item quantity="many">Пропущено %1$d зашифрованных файлов. Восстановите резервную копию ключа для индексации.</item>
         <item quantity="other">Пропущено %1$d зашифрованных файлов. Восстановите резервную копию ключа для индексации.</item>
     </plurals>
+    <plurals name="home_encrypted_message">
+        <item quantity="one">%1$d файл на этом диске зашифрован. Восстановите ключ шифрования, чтобы увидеть его.</item>
+        <item quantity="few">%1$d файла на этом диске зашифрованы. Восстановите ключ шифрования, чтобы увидеть их.</item>
+        <item quantity="many">%1$d файлов на этом диске зашифрованы. Восстановите ключ шифрования, чтобы увидеть их.</item>
+        <item quantity="other">%1$d файлов на этом диске зашифрованы. Восстановите ключ шифрования, чтобы увидеть их.</item>
+    </plurals>
+    <plurals name="channels_encrypted_files">
+        <item quantity="one">%1$d зашифрованный файл</item>
+        <item quantity="few">%1$d зашифрованных файла</item>
+        <item quantity="many">%1$d зашифрованных файлов</item>
+        <item quantity="other">%1$d зашифрованных файлов</item>
+    </plurals>
+    <string name="home_encrypted_title">Найдены зашифрованные файлы</string>
+    <string name="home_encrypted_open_settings">Открыть настройки</string>
+    <string name="home_encrypted_later">Позже</string>
     <plurals name="home_saving_changes_left">
         <item quantity="one">Остался %1$d файл</item>
         <item quantity="few">Осталось %1$d файла</item>
@@ -89,6 +104,7 @@
     <string name="nav_settings">Настройки</string>
 
     <!-- Shared labels and dialogs -->
+    <string name="common_loading">Загрузка</string>
     <string name="common_actions">Действия</string>
     <string name="common_add">Добавить</string>
     <string name="common_add_favorites">В избранное</string>
@@ -163,6 +179,8 @@
     <string name="session_broken_action">Войти снова</string>
     <string name="session_broken_message">Устройство не может прочитать сохраненную сессию Telegram. Это происходит при переносе данных или смене блокировки экрана. Ваши файлы в безопасности. Войдите заново.</string>
     <string name="session_broken_title">Сессия недоступна</string>
+    <string name="session_revoked_message">Telegram завершил этот сеанс, например через раздел «Устройства» в другом приложении Telegram. Ваши файлы в безопасности в канале. Войдите снова, чтобы открыть их.</string>
+    <string name="session_revoked_title">Выполнен выход из Telegram</string>
 
     <!-- Onboarding flow -->
     <string name="onboarding_action_continue">Продолжить</string>
@@ -342,6 +360,14 @@
     <string name="files_folders_exist_message">При объединении новые файлы добавятся в существующие папки. Если оставить обе, загрузятся отдельные папки с номером в названии.</string>
     <string name="files_folder_merge">Объединить</string>
     <string name="files_folder_keep_both">Оставить обе</string>
+    <string name="files_files_exist_title">Эти файлы уже существуют</string>
+    <string name="files_file_exists_message">При замене существующий файл переместится в корзину. Если оставить оба, новый файл загрузится с номером в названии.</string>
+    <string name="files_files_exist_message">При замене существующие файлы переместятся в корзину. Если оставить оба, новые файлы загрузятся с номером в названии.</string>
+    <string name="files_file_replace">Заменить</string>
+    <string name="files_file_keep_both">Оставить оба</string>
+    <string name="upload_damaged_title">Загрузка повреждена</string>
+    <string name="upload_damaged_message_one">«%1$s» загрузился с ошибкой, поэтому повреждённая копия удалена. Файл на этом устройстве сохранён. Повторите загрузку в разделе «Передачи».</string>
+    <string name="upload_damaged_message_many">Эти файлы загрузились с ошибкой, поэтому повреждённые копии удалены. Файлы на этом устройстве сохранены. Повторите загрузку в разделе «Передачи».</string>
     <string name="files_import_preparing">Подготовка файлов к загрузке…</string>
     <string name="files_import_restored">Восстановлено %1$d из корзины</string>
     <string name="files_import_uploading">Загрузка %1$d</string>
@@ -368,6 +394,7 @@
     <string name="files_sort_backup_status">Статус копии</string>
     <string name="files_sort_date_added">Дата добавления</string>
     <string name="files_sort_date_modified">Дата изменения</string>
+    <string name="files_sort_date_taken">Дата съёмки</string>
     <string name="files_sort_descending">По убыванию</string>
     <string name="files_sort_name">Имя</string>
     <string name="files_sort_size">Размер</string>
@@ -498,6 +525,9 @@
     <string name="player_volume">Громкость</string>
     <string name="player_track_unsupported">Не поддерживается на этом устройстве</string>
     <string name="player_codec_unsupported">Устройство не может декодировать это видео. Скачайте его и откройте в другом плеере.</string>
+    <string name="preview_play_in_another_app">Воспроизвести в другом приложении</string>
+    <string name="preview_no_player_app">На этом устройстве нет приложения для воспроизведения</string>
+    <string name="preview_stream_failed">Не удалось запустить трансляцию</string>
     <string name="player_exit_full_screen">Выйти из полноэкранного режима</string>
     <string name="player_fewer_controls">Меньше элементов управления</string>
     <string name="player_full_screen">Полный экран</string>
@@ -560,6 +590,7 @@
     <!-- Transfers -->
     <string name="transfer_stage_joining">Объединение частей</string>
     <string name="transfer_stage_sealing">Шифрование части</string>
+    <string name="transfer_stage_verifying">Проверка файла</string>
     <string name="transfer_type_backup">Бэкап</string>
     <string name="transfer_type_download">Скачивание</string>
     <string name="transfer_type_restore">Восстановление</string>
@@ -675,6 +706,7 @@
     <string name="settings_free_up_none">Нет загруженных файлов, занимающих локальную память</string>
     <string name="settings_clear_thumbnails_action">Очистить миниатюры</string>
     <string name="settings_clear_thumbnails_title">Очистить миниатюры?</string>
+    <string name="settings_free_up_space_started">Место освобождается в фоновом режиме</string>
     <string name="settings_free_up_space_title">Освободить %1$s?</string>
     <string name="settings_delete_after_upload">Удалять локальную копию после бэкапа</string>
     <string name="settings_delete_after_upload_summary">Удаляет файл с этого устройства, когда он сохранён в канале и его хеш совпадает. Файлы, доступные офлайн, не удаляются.</string>
@@ -686,6 +718,7 @@
     <string name="settings_auto_lock">Автоблокировка через</string>
     <string name="settings_back_encryption_key">Сохранить ключ шифрования</string>
     <string name="settings_block_screenshots">Запрет скриншотов</string>
+    <string name="settings_block_screenshots_app_lock">Всегда включено, пока включена Блокировка приложения</string>
     <string name="settings_change_passphrase">Сменить кодовую фразу</string>
     <string name="settings_confirm_removing_lock">Подтвердите личность перед снятием блокировки</string>
     <string name="settings_encrypt_thumbnails">Шифровать миниатюры</string>
@@ -738,6 +771,9 @@
     <string name="language_russian">Русский</string>
     <string name="language_portuguese_br">Português (Brasil)</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_spanish">Español</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+    <string name="language_italian">Italiano</string>
     <string name="settings_tighter_list_rows_without">Компактные строки без размера и даты</string>
     <string name="settings_use_wallpaper_colors_available">Использовать цвета обоев при наличии</string>
     <string name="theme_dark">Тёмная</string>
@@ -981,5 +1017,17 @@
         <item>Русский</item>
         <item>Português (Brasil)</item>
         <item>简体中文</item>
+        <item>Español</item>
+        <item>Bahasa Indonesia</item>
+        <item>Italiano</item>
     </string-array>
+    <string name="settings_back_new_files_instantly">Сразу сохранять новые файлы</string>
+    <string name="settings_uploads_new_files_soon">Загружает новые и изменённые файлы сразу после появления</string>
+    <string name="settings_start_with_computer">Запускать вместе с компьютером</string>
+    <string name="settings_start_with_computer_summary">Открывается в трее, чтобы резервное копирование продолжалось</string>
+    <string name="channels_change_picture">Изменить изображение</string>
+    <string name="channels_choose_from_device">Выбрать на устройстве</string>
+    <string name="channels_remove_picture">Удалить изображение</string>
+    <string name="channels_updating_picture">Обновление изображения…</string>
+    <string name="error_image_unreadable">Не удалось прочитать изображение</string>
 </resources>

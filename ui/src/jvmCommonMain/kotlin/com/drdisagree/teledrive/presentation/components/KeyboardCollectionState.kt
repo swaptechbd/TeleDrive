@@ -9,6 +9,7 @@ import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,17 +51,23 @@ class KeyboardCollectionState internal constructor(
 
     internal var columns by mutableIntStateOf(1)
     internal var horizontal = false
+    internal var exitAtEdges = false
     internal var isItem: (Int) -> Boolean = { true }
     private val requesters = HashMap<Int, FocusRequester>()
     private var restorePending = false
     private var focusOnItem = false
     private var focusInItem = false
     private var focusedIndex = -1
+    internal var containerTabStop = false
+    internal var containerFocused by mutableStateOf(false)
+        private set
+    private var itemFocusAllowed = false
 
     internal fun requester(index: Int): FocusRequester =
         requesters.getOrPut(index) { FocusRequester() }
 
     internal fun canFocus(index: Int): Boolean {
+        if (containerTabStop && !itemFocusAllowed) return false
         val visible = cells()
         val anchor = if (isItem(current) && visible.any { it.index == current }) {
             current
@@ -71,13 +78,27 @@ class KeyboardCollectionState internal constructor(
     }
 
     internal fun onFocusChanged(index: Int, focused: Boolean, hasFocus: Boolean) {
-        focusOnItem = focused
-        focusInItem = hasFocus
-        if (hasFocus) focusedIndex = index else if (focusedIndex == index) focusedIndex = -1
-        if (hasFocus) current = index
+        if (hasFocus) {
+            focusedIndex = index
+            current = index
+            focusOnItem = focused
+            focusInItem = true
+        } else if (focusedIndex == index || focusedIndex == -1) {
+            focusedIndex = -1
+            focusOnItem = false
+            focusInItem = false
+        }
+    }
+
+    internal fun onContainerFocusChanged(focused: Boolean, hasFocus: Boolean) {
+        containerFocused = focused
+        if (!hasFocus) itemFocusAllowed = false
     }
 
     internal fun handle(event: KeyEvent, shortcuts: CollectionShortcuts): Boolean {
+        if (event.type == KeyEventType.KeyDown && containerTabStop && containerFocused) {
+            return enterFromContainer(event)
+        }
         if (event.type != KeyEventType.KeyDown || !focusInItem) return false
         restorePending = false
         KeyboardHandoff.armed = false
@@ -95,10 +116,13 @@ class KeyboardCollectionState internal constructor(
             }
 
             alt && event.key == Key.DirectionLeft -> back(shortcuts)
-            vertical && event.key == Key.DirectionDown -> moveRows(1).let { true }
-            vertical && event.key == Key.DirectionUp -> moveRows(-1).let { true }
-            across && event.key == Key.DirectionRight -> step(1).let { true }
-            across && event.key == Key.DirectionLeft -> step(-1).let { true }
+            vertical && event.key == Key.DirectionDown -> verticalMove(1)
+            vertical && event.key == Key.DirectionUp -> verticalMove(-1)
+            across && event.key == Key.DirectionRight -> acrossMove(1)
+            across && event.key == Key.DirectionLeft -> acrossMove(-1)
+            exitAtEdges && horizontal && event.key.isVerticalArrow() -> false
+            plain && horizontal && event.key == Key.DirectionDown -> step(1)
+            plain && horizontal && event.key == Key.DirectionUp -> step(-1)
             onItem && event.key == Key.DirectionRight -> shortcuts.onExpand.fire(index)
             onItem && event.key == Key.DirectionLeft -> shortcuts.onCollapse.fire(index)
             plain && event.key == Key.MoveHome -> focusIndex(firstItem()).let { true }
@@ -164,16 +188,60 @@ class KeyboardCollectionState internal constructor(
         focusNow(current)
     }
 
+    private fun enterFromContainer(event: KeyEvent): Boolean {
+        val plain = !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed &&
+                !event.isShiftPressed
+        if (!plain || event.key !in ENTER_KEYS) return false
+        itemFocusAllowed = true
+        focusIndex(
+            when (event.key) {
+                Key.MoveHome -> firstItem()
+                Key.MoveEnd -> lastItem()
+                else -> current.takeIf(isItem) ?: firstItem()
+            }
+        )
+        return true
+    }
+
     private fun firstItem(): Int = (0 until totalCount()).firstOrNull(isItem) ?: 0
 
     private fun lastItem(): Int =
         (totalCount() - 1 downTo 0).firstOrNull(isItem) ?: (totalCount() - 1).coerceAtLeast(0)
 
-    private fun step(direction: Int) {
+    private fun step(direction: Int): Boolean {
         var target = current + direction
         while (target in 0 until totalCount() && !isItem(target)) target += direction
-        if (target in 0 until totalCount()) focusIndex(target)
+        if (target !in 0 until totalCount()) return false
+        focusIndex(target)
+        return true
     }
+
+    private fun verticalMove(direction: Int): Boolean {
+        if (exitAtEdges && atVerticalEdge(direction)) return false
+        moveRows(direction)
+        return true
+    }
+
+    private fun acrossMove(direction: Int): Boolean {
+        if (!exitAtEdges) return step(direction).let { true }
+        val here = cells().firstOrNull { it.index == current } ?: return step(direction)
+        val next = cells().firstOrNull { it.index == current + direction }
+        val rowEnds = next == null || next.row != here.row || !isItem(next.index)
+        if (!horizontal && rowEnds && cells().any { it.index == current + direction }) {
+            return direction > 0
+        }
+        return step(direction)
+    }
+
+    private fun atVerticalEdge(direction: Int): Boolean {
+        if (direction > 0) return false
+        val here = cells().firstOrNull { it.index == current } ?: return false
+        if (rowNeighbour(here, direction) != null) return false
+        return cells().minOfOrNull { it.index } == 0
+    }
+
+    private fun Key.isVerticalArrow(): Boolean =
+        this == Key.DirectionUp || this == Key.DirectionDown
 
     private fun moveRows(direction: Int) {
         scope.launch {
@@ -218,6 +286,7 @@ class KeyboardCollectionState internal constructor(
 
     private suspend fun focusNow(index: Int) {
         if (totalCount() == 0) return
+        itemFocusAllowed = true
         var target = index.coerceIn(0, totalCount() - 1)
         while (target > 0 && !isItem(target)) target--
         current = target
@@ -232,6 +301,14 @@ class KeyboardCollectionState internal constructor(
 
     private companion object {
         const val FOCUS_ATTEMPTS = 10
+        val ENTER_KEYS = setOf(
+            Key.DirectionDown,
+            Key.DirectionUp,
+            Key.DirectionLeft,
+            Key.DirectionRight,
+            Key.MoveHome,
+            Key.MoveEnd
+        )
     }
 }
 
@@ -261,6 +338,7 @@ fun rememberKeyboardCollection(
     }.also {
         it.columns = columns
         it.isItem = { index -> currentIsItem(index) }
+        it.exitAtEdges = LocalFocusRing.current
         RestoreFocusOnChange(it) { state.layoutInfo.totalItemsCount }
     }
 }
@@ -298,6 +376,7 @@ fun rememberKeyboardCollection(
         it.columns = 1
         it.horizontal = horizontal
         it.isItem = { index -> currentIsItem(index) }
+        it.exitAtEdges = LocalFocusRing.current
         RestoreFocusOnChange(it) { state.layoutInfo.totalItemsCount }
     }
 }

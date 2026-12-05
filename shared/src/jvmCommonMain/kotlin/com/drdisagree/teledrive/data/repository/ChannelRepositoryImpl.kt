@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.data.repository
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.media.ChannelPhotoPreparer
 import com.drdisagree.teledrive.core.telegram.StorageChannel
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramException
@@ -13,13 +15,15 @@ import com.drdisagree.teledrive.domain.repository.ChannelRepository
 import com.drdisagree.teledrive.domain.repository.ExclusionRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
+import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import java.io.File
-import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Switching only points the app at another chat id; nothing is deleted or downloaded again. */
@@ -29,14 +33,17 @@ class ChannelRepositoryImpl(
     private val settingsRepository: SettingsRepository,
     private val syncRepository: SyncRepository,
     private val channelOwnership: ChannelOwnership,
-    private val exclusionRepository: ExclusionRepository
+    private val exclusionRepository: ExclusionRepository,
+    private val photoPreparer: ChannelPhotoPreparer,
+    private val storagePaths: AppStoragePaths
 ) : ChannelRepository {
 
     override fun observeChannels(): Flow<List<DriveChannel>> = combine(
         channelDao.observeAll(),
-        settingsRepository.preferences.map { it.storageChatId }
-    ) { channels, activeId ->
-        channels.map { channel -> channel.toDomain(activeId) }
+        settingsRepository.preferences.map { it.storageChatId },
+        syncRepository.lockedFileCounts
+    ) { channels, activeId, locked ->
+        channels.map { channel -> channel.toDomain(activeId, locked[channel.chatId] ?: 0) }
     }
 
     override suspend fun refresh(): AppResult<List<DriveChannel>> = runTelegram {
@@ -185,6 +192,39 @@ class ChannelRepositoryImpl(
         AppResult.Success(Unit)
     }
 
+    override suspend fun setPhoto(chatId: Long, imagePath: String?): AppResult<Unit> {
+        if (imagePath == null) return uploadPhoto(chatId, null)
+        val prepared = photoFile(chatId)
+        val ready = withContext(Dispatchers.IO) { photoPreparer.prepare(File(imagePath), prepared) }
+        if (!ready) return AppResult.Failure(AppError.ImageUnreadable)
+        return uploadPhoto(chatId, prepared)
+    }
+
+    override suspend fun setGeneratedPhoto(
+        chatId: Long,
+        pixels: IntArray,
+        size: Int
+    ): AppResult<Unit> {
+        val prepared = photoFile(chatId)
+        val ready = withContext(Dispatchers.IO) {
+            photoPreparer.encode(pixels, size, size, prepared)
+        }
+        if (!ready) return AppResult.Failure(AppError.ImageUnreadable)
+        return uploadPhoto(chatId, prepared)
+    }
+
+    private fun photoFile(chatId: Long): File =
+        File(storagePaths.cacheDir, "$PHOTO_DIR/$chatId-${System.currentTimeMillis()}.jpg")
+
+    private suspend fun uploadPhoto(chatId: Long, prepared: File?): AppResult<Unit> = runTelegram {
+        val path = telegramClient.setChannelPhoto(chatId, prepared?.absolutePath)
+        if (prepared == null || path != null) {
+            channelDao.setPhotoPath(chatId, path)
+            prepared?.delete()
+        }
+        AppResult.Success(Unit)
+    }
+
     override suspend fun deleteRemotely(chatId: Long): AppResult<Unit> {
         if (channelDao.all().size <= 1) {
             return AppResult.Failure(AppError.LastDriveRemaining)
@@ -193,7 +233,12 @@ class ChannelRepositoryImpl(
     }
 
     private suspend fun deleteConfirmed(chatId: Long): AppResult<Unit> = runTelegram {
-        telegramClient.deleteStorageChannel(chatId)
+        try {
+            telegramClient.deleteStorageChannel(chatId)
+        } catch (e: TelegramException) {
+            if (telegramClient.chatExists(chatId) != false) throw e
+            SafeLog.w(TAG, "Drive channel was already gone, removing it here")
+        }
         forget(chatId)
         AppResult.Success(Unit)
     }
@@ -216,7 +261,27 @@ class ChannelRepositoryImpl(
 
     override suspend fun setBackupFolders(chatId: Long, folders: Set<String>) {
         channelDao.setBackupFolders(chatId, folders.joinToString(FOLDER_SEPARATOR))
+        val paused = pausedBackupFolders(chatId)
+        if (paused.any { it !in folders }) {
+            channelDao.setPausedBackupFolders(
+                chatId,
+                paused.intersect(folders).joinToString(FOLDER_SEPARATOR)
+            )
+        }
     }
+
+    override suspend fun activeBackupFolders(chatId: Long): Set<String> =
+        backupFolders(chatId) - pausedBackupFolders(chatId)
+
+    override suspend fun setBackupFolderPaused(chatId: Long, folder: String, paused: Boolean) {
+        val current = pausedBackupFolders(chatId)
+        val updated = if (paused) current + folder else current - folder
+        if (updated == current) return
+        channelDao.setPausedBackupFolders(chatId, updated.joinToString(FOLDER_SEPARATOR))
+    }
+
+    private suspend fun pausedBackupFolders(chatId: Long): Set<String> =
+        channelDao.byId(chatId)?.pausedBackupFolders?.toFolderSet().orEmpty()
 
     /**
      * Fetched on every refresh so a changed picture propagates; a failed fetch keeps the last one.
@@ -247,17 +312,22 @@ class ChannelRepositoryImpl(
         SafeLog.d(TAG, "Removed a drive from this device")
     }
 
-    private suspend fun StorageChannelEntity.toDomain(activeId: Long?) = DriveChannel(
+    private suspend fun StorageChannelEntity.toDomain(
+        activeId: Long?,
+        lockedFiles: Int = 0
+    ) = DriveChannel(
         chatId = chatId,
         title = title,
         fileCount = channelDao.fileCount(chatId),
         remoteFileCount = remoteFileCount,
         storedBytes = channelDao.storedBytes(chatId),
         backupFolders = backupFolders.toFolderSet(),
+        pausedBackupFolders = pausedBackupFolders.toFolderSet(),
         photoPath = photoPath?.takeIf { File(it).exists() },
         isActive = chatId == activeId,
         isIndexed = lastOpenedAt > 0 || channelDao.fileCount(chatId) > 0,
-        lastOpenedAt = lastOpenedAt
+        lastOpenedAt = lastOpenedAt,
+        lockedFiles = lockedFiles
     )
 
     private fun String.toFolderSet(): Set<String> =
@@ -279,6 +349,7 @@ class ChannelRepositoryImpl(
 
     private companion object {
         const val TAG = "ChannelRepository"
+        const val PHOTO_DIR = "drive-photos"
         const val DISCOVERY_BUDGET_MS = 60_000L
         const val DISCOVERY_TIMEOUT_CODE = 408
         const val DISCOVERY_ATTEMPTS = 4

@@ -52,16 +52,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -85,11 +89,15 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.media.player.LocalPlayerKeys
+import com.drdisagree.teledrive.desktop.media.player.PlayerKeys
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.LinkedText
 import com.drdisagree.teledrive.presentation.common.MarkdownText
@@ -124,21 +132,29 @@ import com.drdisagree.teledrive.resources.preview_file_info
 import com.drdisagree.teledrive.resources.preview_image_undecodable
 import com.drdisagree.teledrive.resources.preview_move_to_trash
 import com.drdisagree.teledrive.resources.preview_next
+import com.drdisagree.teledrive.resources.preview_no_player_app
 import com.drdisagree.teledrive.resources.preview_no_preview
+import com.drdisagree.teledrive.resources.preview_play_in_another_app
 import com.drdisagree.teledrive.resources.preview_preparing
 import com.drdisagree.teledrive.resources.preview_previous
 import com.drdisagree.teledrive.resources.preview_progress_bytes
 import com.drdisagree.teledrive.resources.preview_remove_favorites
 import com.drdisagree.teledrive.resources.preview_requires_download
+import com.drdisagree.teledrive.resources.preview_stream_failed
 import com.drdisagree.teledrive.resources.preview_truncated_download_view
 import com.drdisagree.teledrive.resources.preview_unarchive
+import java.awt.Desktop
+import java.io.File
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import me.saket.telephoto.zoomable.ZoomSpec
+import me.saket.telephoto.zoomable.ZoomableContentLocation
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
-import java.awt.Desktop
-import java.io.File
-import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 
 /**
  * Media never plays in the window; anything the shared resolver cannot render inline opens in the
@@ -154,15 +170,43 @@ fun DesktopPreviewScreen(
     LaunchedEffect(state.closed) { if (state.closed) onBack() }
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
-    val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
+    val pagedFile = state.files.getOrNull(
+        index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0))
+    )
+    val liveFile by remember(pagedFile?.id) {
+        pagedFile?.let { viewModel.observeFile(it.id) } ?: flowOf(null)
+    }.collectAsState(initial = pagedFile)
+    val file = liveFile?.takeIf { it.id == pagedFile?.id } ?: pagedFile
     val infoTarget by viewModel.infoTarget.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
     var trashTarget by remember { mutableStateOf<DriveFile?>(null) }
     var playerChromeVisible by remember { mutableStateOf(true) }
+    val playerKeys = remember { PlayerKeys() }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val playScope = rememberCoroutineScope()
+    val externalPlayer = koinInject<ExternalMediaPlayer>()
+    val streamFailedMessage = stringResource(Res.string.preview_stream_failed)
+    val noPlayerMessage = stringResource(Res.string.preview_no_player_app)
+    val playInAnotherApp: (DriveFile) -> Unit = { target ->
+        playScope.launch {
+            val local = target.localPath?.takeIf { File(it).isFile }
+            val message = when {
+                local != null -> noPlayerMessage.takeUnless { openExternally(local) }
+                else -> {
+                    val url = viewModel.externalStreamUrl(target)
+                    when {
+                        url == null -> streamFailedMessage
+                        !externalPlayer.play(url) -> noPlayerMessage
+                        else -> null
+                    }
+                }
+            }
+            message?.let { snackbarHostState.showSnackbar(it) }
+        }
+    }
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it.load()) }
     }
@@ -211,7 +255,8 @@ fun DesktopPreviewScreen(
                                 viewModel = viewModel,
                                 onDismiss = { showOverflow = false },
                                 onRename = { renameTarget = it },
-                                onTrash = { trashTarget = it }
+                                onTrash = { trashTarget = it },
+                                onPlayInAnotherApp = playInAnotherApp
                             )
                         }
                     }
@@ -229,14 +274,20 @@ fun DesktopPreviewScreen(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (playerKeys.handler?.invoke(event) == true) return@onPreviewKeyEvent true
                     when (event.key) {
-                        Key.DirectionLeft -> {
+                        Key.DirectionLeft, Key.PageUp -> {
                             if (index > 0) index--
                             true
                         }
 
-                        Key.DirectionRight -> {
+                        Key.DirectionRight, Key.PageDown -> {
                             if (index < state.files.lastIndex) index++
+                            true
+                        }
+
+                        Key.Escape -> {
+                            onBack()
                             true
                         }
 
@@ -261,12 +312,15 @@ fun DesktopPreviewScreen(
                     },
                     contentKey = { it.second.id }
                 ) { (_, pageFile) ->
-                    PreviewPane(
-                        viewModel = viewModel,
-                        file = pageFile,
-                        snackbarHostState = snackbarHostState,
-                        onPlayerControlsVisibilityChange = { playerChromeVisible = it }
-                    )
+                    CompositionLocalProvider(LocalPlayerKeys provides playerKeys) {
+                        PreviewPane(
+                            viewModel = viewModel,
+                            file = pageFile,
+                            snackbarHostState = snackbarHostState,
+                            onPlayerControlsVisibilityChange = { playerChromeVisible = it },
+                            onImageClick = { playerChromeVisible = !playerChromeVisible }
+                        )
+                    }
                 }
             }
             AnimatedVisibility(
@@ -333,7 +387,8 @@ private fun PreviewOverflowMenu(
     viewModel: PreviewViewModel,
     onDismiss: () -> Unit,
     onRename: (DriveFile) -> Unit,
-    onTrash: (DriveFile) -> Unit
+    onTrash: (DriveFile) -> Unit,
+    onPlayInAnotherApp: (DriveFile) -> Unit
 ) {
     val fileRevealer = LocalFileRevealer.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -349,6 +404,15 @@ private fun PreviewOverflowMenu(
                 viewModel.setFavorite(file, !file.isFavorite)
             }
         )
+        if (file.category == FileCategory.VIDEO || file.category == FileCategory.AUDIO) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.preview_play_in_another_app)) },
+                onClick = {
+                    onDismiss()
+                    onPlayInAnotherApp(file)
+                }
+            )
+        }
         val localPath = file.localPath
         if (fileRevealer != null && localPath != null) {
             DropdownMenuItem(
@@ -456,7 +520,8 @@ private fun PreviewPane(
     viewModel: PreviewViewModel,
     file: DriveFile,
     snackbarHostState: SnackbarHostState,
-    onPlayerControlsVisibilityChange: (Boolean) -> Unit
+    onPlayerControlsVisibilityChange: (Boolean) -> Unit,
+    onImageClick: () -> Unit
 ) {
     val content by viewModel.contentFor(file).collectAsState()
     val urlOpener = LocalUrlOpener.current
@@ -525,13 +590,32 @@ private fun PreviewPane(
                         title = stringResource(Res.string.preview_image_undecodable)
                     )
                 } else {
+                    val zoomState = rememberZoomableState(
+                        zoomSpec = ZoomSpec(maxZoomFactor = MAX_ZOOM)
+                    )
+                    var imageSize by remember(current.model) { mutableStateOf(Size.Unspecified) }
+                    LaunchedEffect(imageSize) {
+                        if (imageSize.isSpecified) {
+                            zoomState.setContentLocation(
+                                ZoomableContentLocation.scaledInsideAndCenterAligned(imageSize)
+                            )
+                        }
+                    }
                     AsyncImage(
                         model = current.model,
                         contentDescription = file.name,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zoomable(state = zoomState, onClick = { onImageClick() }),
                         contentScale = ContentScale.Fit,
                         onState = { state ->
-                            if (state is AsyncImagePainter.State.Error) undecodable = true
+                            when (state) {
+                                is AsyncImagePainter.State.Error -> undecodable = true
+                                is AsyncImagePainter.State.Success ->
+                                    imageSize = state.painter.intrinsicSize
+
+                                else -> Unit
+                            }
                         }
                     )
                 }
@@ -835,3 +919,5 @@ private fun openExternally(path: String): Boolean = runCatching {
     check(target.exists())
     Desktop.getDesktop().open(target)
 }.isSuccess
+
+private const val MAX_ZOOM = 6f

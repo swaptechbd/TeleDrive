@@ -41,6 +41,17 @@
         <item quantity="one">%1$d encrypted file skipped. Restore your key backup to index it.</item>
         <item quantity="other">%1$d encrypted files skipped. Restore your key backup to index them.</item>
     </plurals>
+    <plurals name="home_encrypted_message">
+        <item quantity="one">%1$d file on this drive is encrypted. Restore your encryption key to see it.</item>
+        <item quantity="other">%1$d files on this drive are encrypted. Restore your encryption key to see them.</item>
+    </plurals>
+    <plurals name="channels_encrypted_files">
+        <item quantity="one">%1$d encrypted file</item>
+        <item quantity="other">%1$d encrypted files</item>
+    </plurals>
+    <string name="home_encrypted_title">Encrypted files found</string>
+    <string name="home_encrypted_open_settings">Open settings</string>
+    <string name="home_encrypted_later">Later</string>
     <plurals name="home_saving_changes_left">
         <item quantity="one">%1$d file left</item>
         <item quantity="other">%1$d files left</item>
@@ -65,6 +76,7 @@
     <string name="nav_settings">Settings</string>
 
     <!-- Shared labels and dialogs -->
+    <string name="common_loading">Loading</string>
     <string name="common_actions">More actions</string>
     <string name="common_add">Add</string>
     <string name="common_add_favorites">Add to favorites</string>
@@ -139,6 +151,8 @@
     <string name="session_broken_action">Sign in again</string>
     <string name="session_broken_message">This device can no longer read its saved Telegram session. It usually happens after restoring a backup onto another device or changing the screen lock. Your files are safe in the channel. Sign in again to reach them.</string>
     <string name="session_broken_title">Session unreadable</string>
+    <string name="session_revoked_message">Telegram ended this session, for example from Devices in another Telegram app. Your files are safe in the channel. Sign in again to reach them.</string>
+    <string name="session_revoked_title">Signed out of Telegram</string>
 
     <!-- Onboarding flow -->
     <string name="onboarding_action_continue">Continue</string>
@@ -318,6 +332,14 @@
     <string name="files_folders_exist_message">Merge adds the new files to the existing folders. Keep both uploads separate folders with a number added to each name.</string>
     <string name="files_folder_merge">Merge</string>
     <string name="files_folder_keep_both">Keep both</string>
+    <string name="files_files_exist_title">These files already exist</string>
+    <string name="files_file_exists_message">Replace moves the existing file to Trash. Keep both uploads the new file with a number added to its name.</string>
+    <string name="files_files_exist_message">Replace moves the existing files to Trash. Keep both uploads the new files with a number added to each name.</string>
+    <string name="files_file_replace">Replace</string>
+    <string name="files_file_keep_both">Keep both</string>
+    <string name="upload_damaged_title">Upload damaged</string>
+    <string name="upload_damaged_message_one">“%1$s” didn't upload correctly, so the broken copy was removed. The file on this device was kept. Retry it from Transfers.</string>
+    <string name="upload_damaged_message_many">These files didn't upload correctly, so the broken copies were removed. The files on this device were kept. Retry them from Transfers.</string>
     <string name="files_import_preparing">Preparing files for upload…</string>
     <string name="files_import_restored">Restored %1$d from trash</string>
     <string name="files_import_uploading">Uploading %1$d</string>
@@ -344,6 +366,7 @@
     <string name="files_sort_backup_status">Backup status</string>
     <string name="files_sort_date_added">Date added</string>
     <string name="files_sort_date_modified">Date modified</string>
+    <string name="files_sort_date_taken">Date taken</string>
     <string name="files_sort_descending">Descending</string>
     <string name="files_sort_name">Name</string>
     <string name="files_sort_size">Size</string>
@@ -474,6 +497,9 @@
     <string name="player_volume">Volume</string>
     <string name="player_track_unsupported">Not supported on this device</string>
     <string name="player_codec_unsupported">This device cannot decode this video. Download it and play it in another app.</string>
+    <string name="preview_play_in_another_app">Play in another app</string>
+    <string name="preview_no_player_app">No app on this device can play this</string>
+    <string name="preview_stream_failed">Couldn\'t start the stream</string>
     <string name="player_exit_full_screen">Exit full screen</string>
     <string name="player_fewer_controls">Fewer controls</string>
     <string name="player_full_screen">Full screen</string>
@@ -536,6 +562,7 @@
     <!-- Transfers -->
     <string name="transfer_stage_joining">Merging parts</string>
     <string name="transfer_stage_sealing">Encrypting part</string>
+    <string name="transfer_stage_verifying">Checking file</string>
     <string name="transfer_type_backup">Backup</string>
     <string name="transfer_type_download">Download</string>
     <string name="transfer_type_restore">Restore</string>
@@ -651,6 +678,7 @@
     <string name="settings_free_up_none">No backed-up files are taking local space</string>
     <string name="settings_clear_thumbnails_action">Clear thumbnails</string>
     <string name="settings_clear_thumbnails_title">Clear thumbnails?</string>
+    <string name="settings_free_up_space_started">Freeing up space in the background</string>
     <string name="settings_free_up_space_title">Free up %1$s?</string>
     <string name="settings_delete_after_upload">Delete local copy after backup</string>
     <string name="settings_delete_after_upload_summary">Removes the file from this device once it is stored in the channel and its hash still matches. Files available offline are never removed.</string>
@@ -662,6 +690,7 @@
     <string name="settings_auto_lock">Auto-lock after</string>
     <string name="settings_back_encryption_key">Back up encryption key</string>
     <string name="settings_block_screenshots">Block screenshots</string>
+    <string name="settings_block_screenshots_app_lock">Always on while App lock is on</string>
     <string name="settings_change_passphrase">Change recovery passphrase</string>
     <string name="settings_confirm_removing_lock">Confirm it is you before removing the lock</string>
     <string name="settings_encrypt_thumbnails">Encrypt thumbnails</string>
@@ -714,6 +743,9 @@
     <string name="language_russian">Русский</string>
     <string name="language_portuguese_br">Português (Brasil)</string>
     <string name="language_chinese">简体中文</string>
+    <string name="language_spanish">Español</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+    <string name="language_italian">Italiano</string>
     <string name="settings_tighter_list_rows_without">Tighter list rows without the size and date line</string>
     <string name="settings_use_wallpaper_colors_available">Use wallpaper colors when available</string>
     <string name="theme_dark">Dark</string>
@@ -960,5 +992,17 @@
         <item>Русский</item>
         <item>Português (Brasil)</item>
         <item>简体中文</item>
+        <item>Español</item>
+        <item>Bahasa Indonesia</item>
+        <item>Italiano</item>
     </string-array>
+    <string name="settings_back_new_files_instantly">Back up new files instantly</string>
+    <string name="settings_uploads_new_files_soon">Uploads new and changed files as soon as they appear</string>
+    <string name="settings_start_with_computer">Start with computer</string>
+    <string name="settings_start_with_computer_summary">Opens in the tray so backups keep running</string>
+    <string name="channels_change_picture">Change picture</string>
+    <string name="channels_choose_from_device">Choose from device</string>
+    <string name="channels_remove_picture">Remove picture</string>
+    <string name="channels_updating_picture">Updating picture…</string>
+    <string name="error_image_unreadable">Couldn\'t read that image</string>
 </resources>

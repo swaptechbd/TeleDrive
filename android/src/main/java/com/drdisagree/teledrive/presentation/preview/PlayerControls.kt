@@ -1,6 +1,5 @@
 package com.drdisagree.teledrive.presentation.preview
 
-import android.content.pm.ActivityInfo
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandHorizontally
@@ -61,7 +60,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,10 +67,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
+import com.drdisagree.teledrive.presentation.components.FocusRingHost
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
@@ -115,6 +116,7 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun PlayerControls(
     player: Player,
+    session: PlayerSession,
     visible: Boolean,
     audioOnly: Boolean,
     resizeMode: PlayerResizeMode,
@@ -124,6 +126,7 @@ fun PlayerControls(
     onEnterPip: (() -> Unit)? = null,
     onPreferredAudioLanguage: (String) -> Unit = {},
     onPreferredSubtitleLanguage: (String) -> Unit = {},
+    playFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var playing by remember(player) { mutableStateOf(player.isPlaying) }
@@ -134,20 +137,25 @@ fun PlayerControls(
     var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0)) }
     var scrubTarget by remember(player) { mutableStateOf<Float?>(null) }
     var pendingSeek by remember(player) { mutableStateOf<Long?>(null) }
-    var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
+    var speed by session::speed
     var muted by remember(player) { mutableStateOf(player.volume == 0f) }
     var repeatOne by remember(player) {
         mutableStateOf(player.repeatMode == Player.REPEAT_MODE_ONE)
     }
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     var subtitlesOn by remember(player) { mutableStateOf(false) }
-    var rotation by remember { mutableStateOf(PlayerRotation.AUTO) }
     var expanded by remember { mutableStateOf(false) }
     var showSpeeds by remember { mutableStateOf(false) }
     var showAudioTracks by remember { mutableStateOf(false) }
     var showTextTracks by remember { mutableStateOf(false) }
 
     val activity = LocalActivity.current
+    var rotation by remember(activity) {
+        mutableStateOf(PlayerRotation.of(activity?.requestedOrientation))
+    }
+    LaunchedEffect(visible) {
+        if (visible) rotation = PlayerRotation.of(activity?.requestedOrientation)
+    }
 
     /**
      * A seek on a stream can take a moment, so the button reports waiting for data instead of
@@ -194,14 +202,6 @@ fun PlayerControls(
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
-    }
-
-    DisposableEffect(activity) {
-        onDispose {
-            if (rotation != PlayerRotation.AUTO) {
-                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
-        }
     }
 
     LaunchedEffect(player, visible, playing) {
@@ -401,6 +401,7 @@ fun PlayerControls(
                     ended = ended,
                     waiting = waitingForData,
                     onInteraction = onInteraction,
+                    playFocusRequester = playFocusRequester,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -427,6 +428,7 @@ fun PlayerControls(
                         ended = ended,
                         waiting = waitingForData,
                         onInteraction = onInteraction,
+                        playFocusRequester = playFocusRequester,
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .padding(bottom = 8.dp)
@@ -487,40 +489,42 @@ fun PlayerControls(
 
     if (showSpeeds) {
         ModalBottomSheet(onDismissRequest = { showSpeeds = false }) {
-            Text(
-                text = stringResource(Res.string.preview_playback_speed),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-            )
-            SPEEDS.forEach { option ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = speed == option,
-                            role = Role.RadioButton,
-                            onClick = {
-                                speed = option
-                                player.setPlaybackSpeed(option)
-                                onInteraction()
-                            }
+            FocusRingHost {
+                Text(
+                    text = stringResource(Res.string.preview_playback_speed),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+                )
+                SPEEDS.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = speed == option,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    speed = option
+                                    player.setPlaybackSpeed(option)
+                                    onInteraction()
+                                }
+                            )
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = speed == option, onClick = null)
+                        Text(
+                            text = speedLabel(option),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(start = 16.dp)
                         )
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = speed == option, onClick = null)
-                    Text(
-                        text = speedLabel(option),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
+                    }
                 }
+                Box(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .height(8.dp)
+                )
             }
-            Box(
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .height(8.dp)
-            )
         }
     }
 
@@ -595,6 +599,7 @@ private fun TransportRow(
     ended: Boolean,
     waiting: Boolean,
     onInteraction: () -> Unit,
+    playFocusRequester: FocusRequester?,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -634,7 +639,15 @@ private fun TransportRow(
                 containerColor = playerSurfaceColor().copy(alpha = TRANSPORT_ALPHA),
                 contentColor = playerContentColor()
             ),
-            modifier = Modifier.size(PLAY_BUTTON_SIZE)
+            modifier = Modifier
+                .size(PLAY_BUTTON_SIZE)
+                .then(
+                    if (playFocusRequester != null) {
+                        Modifier.focusRequester(playFocusRequester)
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             if (waiting) {
                 LoadingIndicator(

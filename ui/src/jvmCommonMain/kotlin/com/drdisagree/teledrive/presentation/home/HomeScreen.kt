@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,7 +61,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,10 +68,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -96,7 +99,6 @@ import com.drdisagree.teledrive.presentation.components.ConnectionIndicator
 import com.drdisagree.teledrive.presentation.components.DriveAvatarSwitcher
 import com.drdisagree.teledrive.presentation.components.FileThumbnail
 import com.drdisagree.teledrive.presentation.components.GroupedList
-import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.PermissionWarningCard
 import com.drdisagree.teledrive.presentation.components.chartColor
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
@@ -151,8 +153,8 @@ import com.drdisagree.teledrive.resources.home_session_progress
 import com.drdisagree.teledrive.resources.home_status_connected
 import com.drdisagree.teledrive.resources.home_status_connecting
 import com.drdisagree.teledrive.resources.home_status_offline
-import com.drdisagree.teledrive.resources.home_status_rebuilding
 import com.drdisagree.teledrive.resources.home_status_syncing
+import com.drdisagree.teledrive.resources.home_status_rebuilding
 import com.drdisagree.teledrive.resources.home_storage_percent
 import com.drdisagree.teledrive.resources.home_storage_percent_min
 import com.drdisagree.teledrive.resources.home_sync_now
@@ -177,9 +179,11 @@ fun HomeScreen(
     onOpenChannels: () -> Unit,
     onOpenCollection: (CollectionType) -> Unit,
     onOpenBackupSettings: () -> Unit,
+    onOpenSecuritySettings: () -> Unit,
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val sections by viewModel.sections.collectAsStateWithLifecycle()
     var lastConnectionStatus by remember { mutableStateOf<ConnectionStatus?>(null) }
     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
     val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
@@ -189,6 +193,18 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val permissionRequester = LocalPermissionRequester.current
     val capabilities = LocalPlatformCapabilities.current
+
+    val lockedFiles by viewModel.lockedFilesPrompt.collectAsStateWithLifecycle()
+    if (lockedFiles > 0) {
+        EncryptedFilesDialog(
+            count = lockedFiles,
+            onOpenSettings = {
+                viewModel.dismissLockedFilesPrompt()
+                onOpenSecuritySettings()
+            },
+            onDismiss = viewModel::dismissLockedFilesPrompt
+        )
+    }
 
     var confirmCancelBackup by remember { mutableStateOf<String?>(null) }
     confirmCancelBackup?.let { sessionId ->
@@ -214,6 +230,12 @@ fun HomeScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val status = rememberConnectionStatus(
+        offline = state.offline,
+        connection = state.connection,
+        known = !state.loading,
+        claimFirstConnect = viewModel::claimFirstConnect
+    )
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
     Scaffold(
@@ -223,11 +245,6 @@ fun HomeScreen(
             LargeFlexibleTopAppBar(
                 title = { Text(stringResource(Res.string.app_name)) },
                 subtitle = {
-                    val status = rememberConnectionStatus(
-                        offline = state.offline,
-                        connection = state.connection,
-                        known = !state.loading
-                    )
                     AnimatedVisibility(
                         visible = status != null,
                         enter = fadeIn() + expandVertically(),
@@ -276,7 +293,15 @@ fun HomeScreen(
         }
     ) { padding ->
         if (state.loading) {
-            LoadingState(modifier = Modifier.padding(padding))
+            HomeSkeleton(
+                sections = sections,
+                showBackupCard = capabilities.supportsAutoBackup,
+                contentPadding = padding.add(
+                    horizontal = 16.dp,
+                    top = 8.dp,
+                    bottom = 24.dp + LocalBottomBarInset.current
+                )
+            )
             return@Scaffold
         }
         LazyColumn(
@@ -370,7 +395,8 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.keyboardCollection(
                                 recentKeyboard,
-                                state.recentFiles.size
+                                state.recentFiles.size,
+                                label = stringResource(Res.string.home_section_recent)
                             )
                         ) {
                             itemsIndexed(state.recentFiles, key = { _, it -> it.id }) { index, file ->
@@ -417,7 +443,12 @@ fun HomeScreen(
                     Column(Modifier.animateItem()) {
                         SectionHeader(stringResource(Res.string.home_section_storage))
                         Spacer(Modifier.height(8.dp))
-                        StorageCard(slices = state.storage)
+                        StorageCard(
+                            slices = state.storage,
+                            modifier = Modifier.focusable(
+                                enabled = LocalPlatformCapabilities.current.usesRemoteControl
+                            )
+                        )
                     }
                 }
             }
@@ -803,47 +834,50 @@ private fun BackupCard(
 
 /** Only shown when connectivity needs attention; a recovery shows briefly, then the row goes. */
 @Composable
-private fun rememberConnectionStatus(
+internal fun rememberConnectionStatus(
     offline: Boolean,
     connection: TelegramConnectionState,
-    known: Boolean
+    known: Boolean,
+    claimFirstConnect: () -> Boolean
 ): ConnectionStatus? {
-    if (!known) return null
-    val settled = !offline && connection == TelegramConnectionState.READY
-    var wasSettled by rememberSaveable { mutableStateOf(settled) }
-    var showRecovered by remember { mutableStateOf(false) }
-
-    LaunchedEffect(settled) {
-        if (settled && !wasSettled) {
-            showRecovered = true
-            delay(RECOVERED_VISIBLE_MS.milliseconds)
-            showRecovered = false
-        }
-        wasSettled = settled
-    }
-
-    return when {
+    val problem = when {
+        !known -> null
         offline -> ConnectionStatus(
             ConnectionIndicator.OFFLINE,
             Res.string.home_status_offline
         )
+
+        connection == TelegramConnectionState.READY -> null
 
         connection == TelegramConnectionState.UPDATING -> ConnectionStatus(
             ConnectionIndicator.WORKING,
             Res.string.home_status_syncing
         )
 
-        connection != TelegramConnectionState.READY -> ConnectionStatus(
+        else -> ConnectionStatus(
             ConnectionIndicator.WORKING,
             Res.string.home_status_connecting
         )
+    }
+    var shown by remember { mutableStateOf<ConnectionStatus?>(null) }
+    var showRecovered by remember { mutableStateOf(false) }
 
-        showRecovered -> ConnectionStatus(
-            ConnectionIndicator.CONNECTED,
-            Res.string.home_status_connected
-        )
+    LaunchedEffect(problem, known) {
+        if (problem != null) {
+            showRecovered = false
+            shown = problem
+        } else if (shown != null || (known && claimFirstConnect())) {
+            shown = null
+            showRecovered = true
+            delay(RECOVERED_VISIBLE_MS.milliseconds)
+            showRecovered = false
+        }
+    }
 
-        else -> null
+    return shown ?: if (showRecovered) {
+        ConnectionStatus(ConnectionIndicator.CONNECTED, Res.string.home_status_connected)
+    } else {
+        null
     }
 }
 
@@ -861,16 +895,18 @@ private fun StorageCard(slices: List<StorageSlice>, modifier: Modifier = Modifie
         shape = MaterialTheme.shapes.extraLarge
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
-            Text(
-                text = Formatters.bytes(totalBytes),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = pluralStringResource(Res.plurals.file_count, totalFiles, totalFiles),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                Text(
+                    text = Formatters.bytes(totalBytes),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = pluralStringResource(Res.plurals.file_count, totalFiles, totalFiles),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.height(16.dp))
             StorageBar(slices = slices, totalBytes = totalBytes)
             Spacer(Modifier.height(16.dp))
@@ -906,65 +942,72 @@ private val LegendTextStyle: TextStyle
 
 @Composable
 private fun StorageLegend(slices: List<StorageSlice>, totalBytes: Long) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f)) {
-            slices.forEach { slice ->
-                Row(
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(LEGEND_DOT)
-                            .clip(CircleShape)
-                            .background(slice.category.chartColor())
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = slice.category.label(),
-                        style = LegendTextStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+    val percents = slices.map { slice ->
+        val percent = slice.totalBytes * 100f / totalBytes
+        if (percent < 1f) {
+            stringResource(Res.string.home_storage_percent_min)
+        } else {
+            stringResource(Res.string.home_storage_percent, percent.roundToInt())
         }
-        Spacer(Modifier.width(16.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            slices.forEach { slice ->
-                val percent = slice.totalBytes * 100f / totalBytes
-                Text(
-                    text = if (percent < 1f) {
-                        stringResource(Res.string.home_storage_percent_min)
-                    } else {
-                        stringResource(Res.string.home_storage_percent, percent.roundToInt())
-                    },
-                    style = LegendTextStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP)
+    }
+    val sizes = slices.map { Formatters.bytes(it.totalBytes) }
+    val style = LegendTextStyle
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val percentWidth = with(density) {
+        percents.maxOf { measurer.measure(it, style).size.width }.toDp()
+    }
+    val sizeWidth = with(density) {
+        sizes.maxOf { measurer.measure(it, style).size.width }.toDp()
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        slices.forEachIndexed { index, slice ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
+                    .padding(vertical = LEGEND_ROW_GAP),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(LEGEND_DOT)
+                        .clip(CircleShape)
+                        .background(slice.category.chartColor())
                 )
-            }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            slices.forEach { slice ->
+                Spacer(Modifier.width(12.dp))
                 Text(
-                    text = Formatters.bytes(slice.totalBytes),
-                    style = LegendTextStyle,
+                    text = slice.category.label(),
+                    style = style,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP)
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = percents[index],
+                    style = style,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(percentWidth)
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    text = sizes[index],
+                    style = style,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(sizeWidth)
                 )
             }
         }
     }
 }
 
-/**
- * A disabled schedule outranks a stale timestamp, which means nothing while nothing is scheduled.
- */
 @Composable
 private fun backupFreshnessLabel(
     autoBackupEnabled: Boolean,

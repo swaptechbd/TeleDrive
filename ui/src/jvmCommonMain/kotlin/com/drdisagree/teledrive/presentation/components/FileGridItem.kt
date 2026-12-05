@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -45,7 +46,8 @@ fun FileGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    checked: Boolean = selected
 ) {
     Column(
         modifier = modifier
@@ -59,6 +61,7 @@ fun FileGridItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .then(if (compact) Modifier.semantics { tileRole() } else Modifier)
     ) {
         Box {
             FileThumbnail(
@@ -68,7 +71,7 @@ fun FileGridItem(
                     .fillMaxWidth()
                     .aspectRatio(1f)
             )
-            if (selected) {
+            if (checked) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
                     contentDescription = stringResource(Res.string.common_content_description_selected),

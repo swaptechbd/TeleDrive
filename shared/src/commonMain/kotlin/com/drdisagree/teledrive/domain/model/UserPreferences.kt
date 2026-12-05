@@ -6,6 +6,7 @@ data class UserPreferences(
 
     val autoBackupEnabled: Boolean = false,
     val instantBackupEnabled: Boolean = true,
+    val startWithComputer: Boolean = true,
     val backupFolders: Set<String> = emptySet(),
     val backupWifiOnly: Boolean = false,
     val downloadDirectory: String? = null,
@@ -42,7 +43,7 @@ data class UserPreferences(
 
     val sortField: FileSortField = FileSortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASCENDING,
-    val gallerySortField: FileSortField = FileSortField.DATE_MODIFIED,
+    val gallerySortField: FileSortField = FileSortField.DATE_TAKEN,
     val gallerySortDirection: SortDirection = SortDirection.DESCENDING,
 
     val backgroundPlayback: Boolean = false,

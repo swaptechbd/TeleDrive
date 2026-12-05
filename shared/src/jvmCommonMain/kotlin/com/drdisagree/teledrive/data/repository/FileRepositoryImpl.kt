@@ -17,11 +17,13 @@ import com.drdisagree.teledrive.core.files.LocalCopyDeleter
 import com.drdisagree.teledrive.core.files.Markdown
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.NoteStore
+import com.drdisagree.teledrive.core.media.MediaMetadataExtractor
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.core.telegram.TelegramException
 import com.drdisagree.teledrive.data.local.FileQueryBuilder
+import com.drdisagree.teledrive.data.local.OffsetRefreshPagingSource
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.entity.FileEntity
@@ -35,6 +37,8 @@ import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.GalleryDay
+import com.drdisagree.teledrive.domain.model.GalleryEntry
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -42,14 +46,16 @@ import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.usecase.FolderCycleCheck
+import java.io.File
+import java.net.URI
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import java.io.File
-import java.net.URI
-import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileRepositoryImpl(
@@ -65,7 +71,8 @@ class FileRepositoryImpl(
     private val streamCrypto: StreamCrypto,
     private val wrappedKeyRepository: WrappedKeyRepository,
     private val settingsRepository: SettingsRepository,
-    private val fileImporter: FileImporter
+    private val fileImporter: FileImporter,
+    private val mediaMetadataExtractor: MediaMetadataExtractor
 ) : FileRepository {
 
     override suspend fun resolveImportFolder(relativePath: String, parentId: String?): String? =
@@ -91,13 +98,49 @@ class FileRepositoryImpl(
                 config = PagingConfig(
                     pageSize = 60,
                     prefetchDistance = 120,
-                    enablePlaceholders = false
+                    enablePlaceholders = true,
+                    jumpThreshold = 240
                 ),
                 pagingSourceFactory = {
-                    fileDao.pagingSource(FileQueryBuilder.build(spec.copy(chatId = chatId)))
+                    OffsetRefreshPagingSource(
+                        fileDao.pagingSource(FileQueryBuilder.build(spec.copy(chatId = chatId)))
+                    )
                 }
             ).flow.map { paging -> paging.map { it.toDomain() } }
         }
+
+    override fun pagedGallery(spec: FileQuerySpec): Flow<PagingData<GalleryEntry>> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            Pager(
+                config = PagingConfig(
+                    pageSize = 90,
+                    prefetchDistance = 180,
+                    enablePlaceholders = true,
+                    jumpThreshold = 360
+                ),
+                pagingSourceFactory = {
+                    OffsetRefreshPagingSource(
+                        fileDao.galleryPagingSource(
+                            FileQueryBuilder.buildGallery(spec.copy(chatId = chatId))
+                        )
+                    )
+                }
+            ).flow.map { paging ->
+                paging.map { row ->
+                    row.file?.let { GalleryEntry.Item(it.toDomain()) }
+                        ?: GalleryEntry.Day(dayStartOf(row.day))
+                }
+            }
+        }
+
+    override fun galleryDays(spec: FileQuerySpec): Flow<List<GalleryDay>> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            fileDao.observeGalleryDays(FileQueryBuilder.buildGalleryDays(spec.copy(chatId = chatId)))
+                .map { rows -> rows.map { GalleryDay(dayStartOf(it.day), it.count) } }
+        }
+
+    private fun dayStartOf(day: String): Long =
+        LocalDate.parse(day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     override fun observeFiles(spec: FileQuerySpec): Flow<List<DriveFile>> =
         activeChannel.observe().flatMapLatest { chatId ->
@@ -230,6 +273,9 @@ class FileRepositoryImpl(
 
     override suspend fun folderNamesIn(parentId: String?): List<String> =
         folderDao.namesIn(parentId, activeChannel.id())
+
+    override suspend fun fileIdsNamed(folderId: String?, name: String): List<String> =
+        fileDao.idsNamedInFolder(folderId, name, activeChannel.id())
 
     override suspend fun createFolder(parentId: String?, name: String): AppResult<DriveFolder> {
         val sanitized = FileNameUtils.sanitize(name)
@@ -433,6 +479,8 @@ class FileRepositoryImpl(
     override suspend fun freeUpSpace(): AppResult<LocalCleanup> =
         deleteLocalCopy(fileDao.reclaimableFileIds(activeChannel.id()))
 
+    override fun needsLocalCopyConsent(): Boolean = localCopyDeleter.needsUserConsent()
+
     private suspend fun ancestorsOf(folderId: String?): List<String> {
         val chain = mutableListOf<String>()
         var cursor = folderId
@@ -517,13 +565,17 @@ class FileRepositoryImpl(
         val source = File(localPath)
         if (!source.exists() || !source.isFile) return AppResult.Failure(AppError.NotFound)
         fileDao.byLocalPath(localPath, activeChannel.id())?.takeIf { it.trashedAt == null }?.let {
-            return AppResult.Success(it.toDomain())
+            if (it.messageId == null || holdsSameContent(it, source)) {
+                return AppResult.Success(it.toDomain())
+            }
+            fileDao.setLocalPath(it.id, null)
         }
-        reviveTrashedCopy(localPath, folderId)?.let { return AppResult.Success(it) }
+        reviveTrashedCopy(localPath) { folderId }?.let { return AppResult.Success(it) }
 
-        val name = displayName ?: source.name
+        val name = fileDao.freeNameIn(folderId, displayName ?: source.name)
         val mime = MimeTypes.fromFileName(name)
         val now = System.currentTimeMillis()
+        val capturedAt = mediaMetadataExtractor.extract(source, mime).capturedAt
         val entity = FileEntity(
             id = UUID.randomUUID().toString(),
             chatId = activeChannel.id(),
@@ -538,7 +590,7 @@ class FileRepositoryImpl(
             remoteFileId = null,
             remoteUniqueId = null,
             backupState = BackupState.NONE,
-            createdAt = source.lastModified().takeIf { it > 0 } ?: now,
+            createdAt = capturedAt ?: source.lastModified().takeIf { it > 0 } ?: now,
             modifiedAt = source.lastModified().takeIf { it > 0 } ?: now,
             addedAt = now
         )
@@ -654,7 +706,7 @@ class FileRepositoryImpl(
 
         // Rows without a remote copy do not count, so an interrupted upload can be retried.
         fileDao.byLocalPath(source.absolutePath, activeChannel.id())
-            ?.takeIf { it.trashedAt == null && it.messageId != null }
+            ?.takeIf { it.trashedAt == null && it.messageId != null && holdsSameContent(it, source) }
             ?.let { return it.toDomain() }
 
         val candidates = fileDao.liveMatchesBySize(source.length(), activeChannel.id())
@@ -664,7 +716,16 @@ class FileRepositoryImpl(
         return candidates.firstOrNull { it.contentHash == localHash }?.toDomain()
     }
 
-    override suspend fun reviveTrashedCopy(localPath: String, folderId: String?): DriveFile? {
+    private fun holdsSameContent(entity: FileEntity, source: File): Boolean {
+        if (entity.sizeBytes != source.length()) return false
+        val hash = entity.contentHash ?: return true
+        return Hashing.sha256(source) == hash
+    }
+
+    override suspend fun reviveTrashedCopy(
+        localPath: String,
+        folderId: suspend () -> String?
+    ): DriveFile? {
         val source = File(localPath)
         if (!source.exists() || !source.isFile) return null
 
@@ -680,19 +741,21 @@ class FileRepositoryImpl(
 
         val now = System.currentTimeMillis()
         fileDao.restoreFromTrash(listOf(match.id))
-        fileDao.move(listOf(match.id), folderId, now)
+        fileDao.move(listOf(match.id), folderId(), now)
         fileDao.setLocalPath(match.id, source.absolutePath)
         markFilesDirty(listOf(match.id))
         return fileDao.byId(match.id)?.toDomain()
     }
 
     override suspend fun deleteLocalCopy(ids: List<String>): AppResult<LocalCleanup> {
-        val kept = fileDao.keptOfflineIds(ids).toSet()
-        val candidates = fileDao.byIds(ids - kept).filter { entity ->
-            entity.localPath != null &&
-                    entity.messageId != null &&
-                    entity.backupState == BackupState.BACKED_UP
-        }
+        val kept = ids.chunked(SQL_BATCH).flatMapTo(mutableSetOf()) { fileDao.keptOfflineIds(it) }
+        val candidates = (ids - kept).chunked(SQL_BATCH)
+            .flatMap { fileDao.byIds(it) }
+            .filter { entity ->
+                entity.localPath != null &&
+                        entity.messageId != null &&
+                        entity.backupState == BackupState.BACKED_UP
+            }
         if (candidates.isEmpty()) {
             return AppResult.Success(LocalCleanup(0, keptOffline = kept.size))
         }
@@ -700,15 +763,11 @@ class FileRepositoryImpl(
         val cleanup = localCopyDeleter.delete(candidates.mapNotNull { it.localPath })
         if (cleanup.consentRequest != null) return AppResult.Success(cleanup)
 
-        var cleared = 0
-        for (entity in candidates) {
-            val path = entity.localPath ?: continue
-            if (localCopyDeleter.isGone(path)) {
-                fileDao.setLocalPath(entity.id, null)
-                cleared++
-            }
+        val gone = candidates.filter { entity ->
+            entity.localPath?.let(localCopyDeleter::isGone) == true
         }
-        return AppResult.Success(LocalCleanup(cleared, keptOffline = kept.size))
+        gone.chunked(SQL_BATCH).forEach { batch -> fileDao.clearLocalPaths(batch.map { it.id }) }
+        return AppResult.Success(LocalCleanup(gone.size, keptOffline = kept.size))
     }
 
     companion object {

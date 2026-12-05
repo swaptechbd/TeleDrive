@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -78,16 +79,16 @@ import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.presentation.applock.LockScreen
-import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.LocalCompactLayout
 import com.drdisagree.teledrive.presentation.components.SessionBrokenDialog
+import com.drdisagree.teledrive.presentation.components.DamagedUploadsDialog
 import com.drdisagree.teledrive.presentation.components.UpdateDialog
+import com.drdisagree.teledrive.presentation.components.enterFromSideOnly
 import com.drdisagree.teledrive.presentation.navigation.AppNavHost
 import com.drdisagree.teledrive.presentation.navigation.BottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
-import com.drdisagree.teledrive.presentation.navigation.navigateOnce
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
@@ -98,6 +99,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.common.platformConfiguration
+import com.drdisagree.teledrive.presentation.navigation.isReadyForNavigation
 
 @Composable
 fun TeleDriveApp(
@@ -129,6 +132,8 @@ fun TeleDriveApp(
 
     val pendingUpdate by viewModel.pendingUpdate.collectAsStateWithLifecycle()
     val sessionBroken by viewModel.sessionBroken.collectAsStateWithLifecycle()
+    val sessionRevoked by viewModel.sessionRevoked.collectAsStateWithLifecycle()
+    val damagedUploadNames by viewModel.damagedUploadNames.collectAsStateWithLifecycle()
     val urlOpener = LocalUrlOpener.current
 
     val systemLocaleList = LocalLocaleList.current
@@ -139,11 +144,15 @@ fun TeleDriveApp(
             AppLanguage.RUSSIAN -> LocaleList(Locale("ru"))
             AppLanguage.PORTUGUESE_BR -> LocaleList(Locale("pt-BR"))
             AppLanguage.CHINESE_SIMPLIFIED -> LocaleList(Locale("zh-CN"))
+            AppLanguage.SPANISH -> LocaleList(Locale("es"))
+            AppLanguage.INDONESIAN -> LocaleList(Locale("id"))
+            AppLanguage.ITALIAN -> LocaleList(Locale("it"))
         }
     }
 
     val systemDefault = remember { java.util.Locale.getDefault() }
-    remember(state.language) {
+    val configuration = platformConfiguration()
+    remember(state.language, configuration) {
         java.util.Locale.setDefault(
             when (state.language) {
                 AppLanguage.SYSTEM -> systemDefault
@@ -151,6 +160,9 @@ fun TeleDriveApp(
                 AppLanguage.RUSSIAN -> java.util.Locale.forLanguageTag("ru")
                 AppLanguage.PORTUGUESE_BR -> java.util.Locale.forLanguageTag("pt-BR")
                 AppLanguage.CHINESE_SIMPLIFIED -> java.util.Locale.forLanguageTag("zh-CN")
+                AppLanguage.SPANISH -> java.util.Locale.forLanguageTag("es")
+                AppLanguage.INDONESIAN -> java.util.Locale.forLanguageTag("id")
+                AppLanguage.ITALIAN -> java.util.Locale.forLanguageTag("it")
             }
         )
         true
@@ -162,7 +174,11 @@ fun TeleDriveApp(
             LocalCompactLayout provides state.compactLayout
         ) {
             when {
-                state.loading -> LoadingState()
+                state.loading -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                )
                 state.locked -> LockScreen(onUnlocked = viewModel::unlock)
                 else -> MainScaffold(
                     pendingShare = pendingShare,
@@ -173,8 +189,17 @@ fun TeleDriveApp(
                     driveMissing = viewModel.driveMissing
                 )
             }
-            if (sessionBroken) {
-                SessionBrokenDialog(onSignInAgain = viewModel::resetSession)
+            if (sessionBroken || sessionRevoked) {
+                SessionBrokenDialog(
+                    revoked = sessionRevoked && !sessionBroken,
+                    onSignInAgain = viewModel::resetSession
+                )
+            }
+            if (damagedUploadNames.isNotEmpty() && !state.loading && !state.locked) {
+                DamagedUploadsDialog(
+                    fileNames = damagedUploadNames,
+                    onDismiss = viewModel::dismissDamagedUploads
+                )
             }
             pendingUpdate?.takeIf { !state.loading && !state.locked }?.let { release ->
                 UpdateDialog(
@@ -205,13 +230,13 @@ private fun MainScaffold(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
-    val isTopLevel = TopLevelDestination.entries.any { destination ->
-        currentDestination?.hasRoute(destination.route::class) == true
-    }
     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val useRail = windowSizeClass.isWidthAtLeastBreakpoint(
         WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
     )
+    val isTopLevel = TopLevelDestination.entries.any { destination ->
+        currentDestination.belongsTo(destination, useRail)
+    }
 
     val startDestination: Route = if (onboardingComplete) Route.Home else Route.Onboarding
 
@@ -268,13 +293,20 @@ private fun MainScaffold(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            NavigationRail(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.enterFromSideOnly()
+            ) {
                 TopLevelDestination.entries.forEach { destination ->
                     val selected =
-                        currentDestination?.hasRoute(destination.route::class) == true
+                        currentDestination.belongsTo(destination, useRail)
                     NavigationRailItem(
                         selected = selected,
-                        onClick = { if (!selected) navigateTopLevel(navController, destination) },
+                        onClick = {
+                            if (currentDestination?.hasRoute(destination.route::class) != true) {
+                                navigateTopLevel(navController, destination)
+                            }
+                        },
                         icon = {
                             Icon(
                                 if (selected) destination.selectedIcon else destination.icon,
@@ -311,7 +343,7 @@ private fun MainScaffold(
             }
             var navSlots by remember { mutableStateOf(emptyMap<Int, DpRect>()) }
             val topLevelIndex = TopLevelDestination.entries.indexOfFirst { destination ->
-                currentDestination?.hasRoute(destination.route::class) == true
+                currentDestination.belongsTo(destination, useRail)
             }
             var selectedNavIndex by remember { mutableIntStateOf(0) }
             LaunchedEffect(topLevelIndex) {
@@ -473,13 +505,34 @@ private val PILL_HEIGHT = 44.dp
 private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 private val ITEM_PADDING = 12.dp
 
+private fun NavDestination?.belongsTo(destination: TopLevelDestination, rail: Boolean): Boolean {
+    if (this == null) return false
+    if (hasRoute(destination.route::class)) return true
+    return when (destination) {
+        TopLevelDestination.GALLERY -> hasRoute(Route.GalleryAlbum::class)
+        TopLevelDestination.SETTINGS -> rail && (
+                hasRoute(Route.SettingsSection::class) ||
+                        hasRoute(Route.Channels::class) ||
+                        hasRoute(Route.Exclusions::class) ||
+                        hasRoute(Route.Proxy::class)
+                )
+
+        else -> false
+    }
+}
+
 private fun navigateTopLevel(
     navController: NavHostController,
     destination: TopLevelDestination
 ) {
-    navController.navigateOnce(destination.route) {
-        popUpTo(Route.Home) { inclusive = destination.route == Route.Home }
+    if (!navController.isReadyForNavigation) return
+    while (navController.previousBackStackEntry?.destination?.hasRoute(Route.Home::class) == false) {
+        if (!navController.popBackStack()) break
+    }
+    navController.navigate(destination.route) {
+        popUpTo(Route.Home) { saveState = true }
         launchSingleTop = true
+        restoreState = true
     }
 }
 

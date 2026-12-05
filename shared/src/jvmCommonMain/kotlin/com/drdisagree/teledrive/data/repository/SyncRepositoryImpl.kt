@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.files.NoteStore
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.telegram.RemoteDocument
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -14,6 +15,7 @@ import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.PendingDeleteDao
+import com.drdisagree.teledrive.data.local.dao.TransferDao
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.data.local.database.inImmediateTransaction
 import com.drdisagree.teledrive.data.local.entity.FileEntity
@@ -28,6 +30,7 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.SyncStats
+import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.NonCancellable
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -60,6 +64,8 @@ class SyncRepositoryImpl(
     private val indexSnapshot: IndexSnapshot,
     private val publishScheduler: PublishScheduler,
     private val settingsRepository: SettingsRepository,
+    private val noteStore: NoteStore,
+    private val transferDao: TransferDao,
     private val database: TeleDriveDatabase
 ) : SyncRepository {
 
@@ -68,6 +74,9 @@ class SyncRepositoryImpl(
 
     private val _indexedSoFar = MutableStateFlow(0)
     override val indexedSoFar: Flow<Int> = _indexedSoFar
+
+    private val _lockedFileCounts = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    override val lockedFileCounts: Flow<Map<Long, Int>> = _lockedFileCounts
     private val syncMutex = Mutex()
     private val captionRepairsQueued = mutableSetOf<String>()
 
@@ -272,6 +281,10 @@ class SyncRepositoryImpl(
             }
             detached = detach(stale)
         }
+        _lockedFileCounts.update { counts ->
+            val known = if (partial) maxOf(counts[chatId] ?: 0, locked) else locked
+            counts + (chatId to known)
+        }
         SafeLog.d(TAG, "Sync done: +$inserted ~$updated -$detached, $locked locked")
         return AppResult.Success(
             SyncStats(inserted, updated, detached, locked)
@@ -359,8 +372,7 @@ class SyncRepositoryImpl(
                 document.caption.startsWith(ICON_MARKER)
 
     private fun isNewToLocal(document: RemoteDocument, known: KnownRows): Boolean {
-        val existing = known.byUniqueId[document.uniqueFileId] ?: return true
-        return existing.messageId != document.messageId
+        return known.sameMessage(document) == null
     }
 
     private suspend fun existingForPage(documents: List<RemoteDocument>): KnownRows {
@@ -372,18 +384,16 @@ class SyncRepositoryImpl(
         } else {
             fileDao.byIds(fileIds).associateBy { it.id }
         }
-        val byUniqueId = if (uniqueIds.isEmpty()) {
+        val byMessage = if (uniqueIds.isEmpty()) {
             emptyMap()
         } else {
-            fileDao.byRemoteUniqueIds(uniqueIds).mapNotNull { entity ->
-                entity.remoteUniqueId?.let { it to entity }
-            }.toMap()
+            fileDao.byRemoteUniqueIds(uniqueIds).associateBy { it.chatId to it.messageId }
         }
         val parts = if (fileIds.isEmpty()) emptyList() else filePartDao.partsOfAll(fileIds)
         return KnownRows(
             manifests = manifests,
             byId = byId,
-            byUniqueId = byUniqueId,
+            byMessage = byMessage,
             splitCounts = splitCounts(manifests.values, byId, parts),
             firstPartStored = parts.filter { it.partIndex == 0 }.map { it.fileId }.toSet()
         )
@@ -462,7 +472,7 @@ class SyncRepositoryImpl(
     ): ReconcileResult {
         val manifest = known.manifests[document]
         val existing = manifest?.let { known.byId[it.fileId] }
-            ?: known.byUniqueId[document.uniqueFileId]
+            ?: known.sameMessage(document)
 
         val damagedSplitCount = splitCountOfDamagedFirstPart(document, known)
         if (manifest != null && manifest.isPart) {
@@ -502,8 +512,12 @@ class SyncRepositoryImpl(
         val name = local?.name?.takeIf { choice.keepsLocal { it.name } }
             ?: manifest?.name ?: existing?.name
             ?: document.fileName.ifBlank { "file-${document.messageId}" }
-        val mime = manifest?.mimeType ?: document.mimeType.ifBlank {
-            MimeTypes.fromFileName(name)
+        val mime = MimeTypes.effective(manifest?.mimeType ?: document.mimeType, name)
+
+        val staleNote = existing?.localPath?.takeIf { path ->
+            !laterPart && manifest?.contentHash != null &&
+                    manifest.contentHash != existing.contentHash &&
+                    noteStore.holds(path) && !transferDao.hasPendingUpload(existing.id)
         }
 
         val now = System.currentTimeMillis()
@@ -521,7 +535,7 @@ class SyncRepositoryImpl(
             sizeBytes = manifest?.sizeBytes ?: document.sizeBytes,
             mimeType = mime,
             category = FileCategory.fromMimeType(mime),
-            localPath = existing?.localPath,
+            localPath = existing?.localPath?.takeIf { staleNote == null },
             contentHash = manifest?.contentHash ?: existing?.contentHash,
             chatId = document.chatId,
             messageId = document.messageId,
@@ -576,6 +590,7 @@ class SyncRepositoryImpl(
             return ReconcileResult.INSERTED
         }
 
+        staleNote?.let { File(it).delete() }
         return when {
             existing == null -> {
                 fileDao.upsert(entity)
@@ -588,7 +603,7 @@ class SyncRepositoryImpl(
                 ReconcileResult.UPDATED
             }
 
-            existing != entity -> {
+            existing != entity.keepingRemoteIdOf(existing) -> {
                 fileDao.upsert(entity)
                 ReconcileResult.UPDATED
             }
@@ -596,6 +611,13 @@ class SyncRepositoryImpl(
             else -> ReconcileResult.UNCHANGED
         }
     }
+
+    private fun FileEntity.keepingRemoteIdOf(existing: FileEntity): FileEntity =
+        if (remoteUniqueId != null && remoteUniqueId == existing.remoteUniqueId) {
+            copy(remoteFileId = existing.remoteFileId)
+        } else {
+            this
+        }
 
     private suspend fun recordPart(document: RemoteDocument, manifest: RemoteFileManifest) {
         filePartDao.upsert(

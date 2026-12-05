@@ -16,6 +16,7 @@ import com.drdisagree.teledrive.data.repository.ActiveChannel
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.DriveChannel
 import com.drdisagree.teledrive.domain.model.StorageSlice
+import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.BackupRepository
 import com.drdisagree.teledrive.domain.repository.ChannelRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
@@ -30,6 +31,7 @@ import com.drdisagree.teledrive.resources.home_backing_up_new_files
 import com.drdisagree.teledrive.resources.home_nothing_new_to_back_up
 import com.drdisagree.teledrive.resources.home_queued_files
 import com.drdisagree.teledrive.resources.home_switched_drive
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -181,7 +183,7 @@ class HomeViewModel(
             favoriteFolders = favorites,
             activeBackup = session,
             missingPermissions = missing,
-            backupFoldersSelected = drive?.backupFolders?.isNotEmpty() == true,
+            backupFoldersSelected = drive?.activeBackupFolders?.isNotEmpty() == true,
             activeChannel = drive,
             storage = storage,
             autoBackupEnabled = misc.autoBackupEnabled,
@@ -227,6 +229,27 @@ class HomeViewModel(
 
     fun syncNow() = publishScheduler.kick()
 
+    val sections: StateFlow<HomeSections> = settingsRepository.preferences
+        .map(HomeSections::of)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeSections.of(UserPreferences()))
+
+    fun claimFirstConnect(): Boolean = firstConnectClaimed.compareAndSet(false, true)
+
+    private val lockedPromptDismissed = MutableStateFlow(false)
+
+    val lockedFilesPrompt: StateFlow<Int> = combine(
+        activeChannel.observe(),
+        syncRepository.lockedFileCounts,
+        lockedPromptDismissed
+    ) { chatId, counts, dismissed ->
+        if (dismissed || chatId == null) 0 else counts[chatId] ?: 0
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun dismissLockedFilesPrompt() {
+        lockedPromptDismissed.value = true
+    }
+
     fun scanNow() {
         if (_scanning.value) return
         viewModelScope.launch {
@@ -266,5 +289,6 @@ class HomeViewModel(
 
     private companion object {
         const val COUNTS_DEBOUNCE_MS = 300L
+        val firstConnectClaimed = AtomicBoolean(false)
     }
 }

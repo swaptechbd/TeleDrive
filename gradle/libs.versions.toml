@@ -1,8 +1,8 @@
 [versions]
 #noinspection UnusedVersionCatalogEntry
-appVersion = "1.5.0"
+appVersion = "1.6.0"
 #noinspection UnusedVersionCatalogEntry
-appVersionCode = "10"
+appVersionCode = "11"
 agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.11"
@@ -46,6 +46,7 @@ cmpMaterial3 = "1.12.0-alpha03"
 cmpMaterialIcons = "1.7.3"
 jna = "5.19.1"
 vlcj = "4.12.1"
+metadataExtractor = "2.19.0"
 turbine = "1.2.1"
 coroutinesTest = "1.11.0"
 
@@ -114,6 +115,7 @@ androidx-media3-decoder-ffmpeg = { group = "androidx.media3", name = "media3-dec
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "coil" }
 telephoto-zoomable-coil = { group = "me.saket.telephoto", name = "zoomable-image-coil3", version.ref = "telephoto" }
+telephoto-zoomable = { group = "me.saket.telephoto", name = "zoomable", version.ref = "telephoto" }
 
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
@@ -131,6 +133,7 @@ cmp-ui-backhandler = { group = "org.jetbrains.compose.ui", name = "ui-backhandle
 cmp-ui-test-junit4 = { group = "org.jetbrains.compose.ui", name = "ui-test-junit4", version.ref = "composeMultiplatform" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
 vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
+metadata-extractor = { group = "com.drewnoakes", name = "metadata-extractor", version.ref = "metadataExtractor" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

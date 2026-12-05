@@ -3,12 +3,17 @@ package com.drdisagree.teledrive.core.telegram
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.util.Base64
 import android.os.Build
+import android.util.Base64
 import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.domain.model.Country
 import com.drdisagree.teledrive.domain.model.LinkMetadata
+import java.io.File
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -20,10 +25,10 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
@@ -31,6 +36,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -39,11 +45,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
-import java.io.File
-import java.util.Locale
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlin.time.Duration.Companion.milliseconds
 
 class TdLibTelegramClient(
     private val context: Context,
@@ -53,6 +54,7 @@ class TdLibTelegramClient(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val clientMutex = Mutex()
+    private val networkWatcher = TdlibNetworkWatcher(context, scope) { scope.launch { reconnect() } }
 
     @Volatile
     private var client: Client? = null
@@ -69,6 +71,12 @@ class TdLibTelegramClient(
 
     private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Uninitialized)
     override val authState: StateFlow<TelegramAuthState> = _authState.asStateFlow()
+
+    private val _sessionRevoked = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val sessionRevoked: Flow<Unit> = _sessionRevoked.asSharedFlow()
+
+    @Volatile
+    private var signingOut = false
 
     private val _connectionState = MutableStateFlow(TelegramConnectionState.CONNECTING)
     override val connectionState: StateFlow<TelegramConnectionState> =
@@ -173,11 +181,15 @@ class TdLibTelegramClient(
             is TdApi.AuthorizationStateWaitRegistration ->
                 _authState.value = TelegramAuthState.RegistrationRequired
 
-            is TdApi.AuthorizationStateReady ->
+            is TdApi.AuthorizationStateReady -> {
+                signingOut = false
                 _authState.value = TelegramAuthState.Ready
+            }
 
-            is TdApi.AuthorizationStateLoggingOut ->
+            is TdApi.AuthorizationStateLoggingOut -> {
+                if (!signingOut) _sessionRevoked.tryEmit(Unit)
                 _authState.value = TelegramAuthState.LoggingOut
+            }
 
             is TdApi.AuthorizationStateClosing ->
                 _authState.value = TelegramAuthState.Initializing
@@ -237,6 +249,7 @@ class TdLibTelegramClient(
                 }
             } else {
                 parametersReady = true
+                networkWatcher.start()
             }
         }
     }
@@ -343,6 +356,7 @@ class TdLibTelegramClient(
      * account stuck.
      */
     override suspend fun logout() {
+        signingOut = true
         runCatching { send(TdApi.LogOut()) }
             .onFailure { SafeLog.w(TAG, "Remote sign out failed, dropping session locally") }
         runCatching { send(TdApi.Close()) }
@@ -577,6 +591,21 @@ class TdLibTelegramClient(
         return title
     }
 
+    override suspend fun setChannelPhoto(chatId: Long, path: String?): String? {
+        awaitAuthorized()
+        val before = send<TdApi.Chat>(TdApi.GetChat(chatId)).photo?.small?.id
+        val photo = path?.let { TdApi.InputChatPhotoStatic(TdApi.InputFileLocal(it)) }
+        send<TdApi.Ok>(TdApi.SetChatPhoto(chatId, photo))
+        if (path == null) return null
+        val changed = withTimeoutOrNull(PHOTO_UPDATE_WAIT_MS.milliseconds) {
+            while (send<TdApi.Chat>(TdApi.GetChat(chatId)).photo?.small?.id == before) {
+                delay(PHOTO_UPDATE_POLL_MS.milliseconds)
+            }
+            true
+        } ?: false
+        return if (changed) fetchChannelPhoto(chatId) else null
+    }
+
     override suspend fun fetchChannelPhoto(chatId: Long): String? {
         awaitAuthorized()
         val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
@@ -590,8 +619,19 @@ class TdLibTelegramClient(
 
     override suspend fun chatExists(chatId: Long): Boolean? = try {
         awaitAuthorized()
-        send<TdApi.Chat>(TdApi.GetChat(chatId))
-        true
+        val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+        val type = chat.type as? TdApi.ChatTypeSupergroup
+        if (type == null) {
+            true
+        } else {
+            val status = send<TdApi.Supergroup>(TdApi.GetSupergroup(type.supergroupId)).status
+            if (status is TdApi.ChatMemberStatusLeft || status is TdApi.ChatMemberStatusBanned) {
+                false
+            } else {
+                send<TdApi.SupergroupFullInfo>(TdApi.GetSupergroupFullInfo(type.supergroupId))
+                true
+            }
+        }
     } catch (e: TelegramException) {
         if (e.code == 400) false else null
     }
@@ -654,8 +694,11 @@ class TdLibTelegramClient(
             runCatching {
                 val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel || !isDriveTitle(chat.title)) return@runCatching null
+                if (!type.isChannel) return@runCatching null
                 if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching null
+                if (!isDriveTitle(chat.title) && !hasStorageMarker(type.supergroupId)) {
+                    return@runCatching null
+                }
                 StorageChannel(
                     chatId = chatId,
                     title = chat.title,
@@ -1080,6 +1123,10 @@ class TdLibTelegramClient(
         send(TdApi.OptimizeStorage(0, 0, 0, 0, null, null, null, false, 0))
     }
 
+    override suspend fun deleteLocalCopy(remoteFileId: String) {
+        send(TdApi.DeleteFile(remoteFile(remoteFileId).id))
+    }
+
     override fun fileUpdates(fileId: Int): Flow<TelegramFileInfo> =
         updates.filterIsInstance<TdApi.UpdateFile>()
             .filter { it.file.id == fileId }
@@ -1360,6 +1407,8 @@ class TdLibTelegramClient(
         private const val HISTORY_RETRIES = 3
         private const val HISTORY_RETRY_MS = 400L
         private const val PHOTO_PRIORITY = 16
+        private const val PHOTO_UPDATE_WAIT_MS = 15_000L
+        private const val PHOTO_UPDATE_POLL_MS = 500L
         private const val MAX_LABEL_LENGTH = 48
         private const val STORAGE_CHAT_TITLE = "TeleDrive"
         private const val CLOSE_WAIT_LIMIT_MS = 5_000L

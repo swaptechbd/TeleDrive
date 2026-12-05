@@ -16,6 +16,8 @@ interface TransferErrorMessages {
 
     val uploadStalled: String
 
+    val uploadDamaged: String
+
     val downloadEnded: String
 
     val downloadStalled: String
@@ -27,4 +29,12 @@ interface TransferErrorMessages {
     val decryptionFailed: String
 
     val saveFailed: String
+
+    val verifyFailed: String
+
+    val unexpected: String
+
+    fun destinationFull(neededBytes: Long): String
+
+    fun cacheFull(neededBytes: Long): String
 }

@@ -8,6 +8,7 @@ import kotlin.io.encoding.Base64
 import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
 import com.drdisagree.teledrive.domain.model.AppLanguage
+import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
@@ -74,6 +75,8 @@ class SettingsRepositoryImpl(
                 ?: defaults.autoBackupEnabled,
             instantBackupEnabled = this[PreferenceKeys.INSTANT_BACKUP_ENABLED]
                 ?: defaults.instantBackupEnabled,
+            startWithComputer = this[PreferenceKeys.START_WITH_COMPUTER]
+                ?: defaults.startWithComputer,
             backupFolders = this[PreferenceKeys.BACKUP_FOLDERS] ?: defaults.backupFolders,
             backupWifiOnly = this[PreferenceKeys.BACKUP_WIFI_ONLY] ?: defaults.backupWifiOnly,
             downloadDirectory = this[PreferenceKeys.DOWNLOAD_DIRECTORY],
@@ -142,7 +145,7 @@ class SettingsRepositoryImpl(
             gallerySortField = enumOrDefault(
                 this[PreferenceKeys.GALLERY_SORT_FIELD],
                 defaults.gallerySortField
-            ),
+            ).let { if (it == FileSortField.DATE_MODIFIED) FileSortField.DATE_TAKEN else it },
             gallerySortDirection = enumOrDefault(
                 this[PreferenceKeys.GALLERY_SORT_DIRECTION],
                 defaults.gallerySortDirection
@@ -175,6 +178,7 @@ class SettingsRepositoryImpl(
             ?: remove(PreferenceKeys.STORAGE_CHAT_ID)
         this[PreferenceKeys.AUTO_BACKUP_ENABLED] = prefs.autoBackupEnabled
         this[PreferenceKeys.INSTANT_BACKUP_ENABLED] = prefs.instantBackupEnabled
+        this[PreferenceKeys.START_WITH_COMPUTER] = prefs.startWithComputer
         this[PreferenceKeys.BACKUP_FOLDERS] = prefs.backupFolders
         this[PreferenceKeys.BACKUP_WIFI_ONLY] = prefs.backupWifiOnly
         prefs.downloadDirectory?.let { this[PreferenceKeys.DOWNLOAD_DIRECTORY] = it }
